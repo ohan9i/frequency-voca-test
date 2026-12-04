@@ -69,7 +69,7 @@
     const total = DAYS.reduce((a, d) => a + d.words.length, 0);
     const wrongN = Object.keys(store.wrong).length;
     let h = '<div class="sec-title"><h1>VOCA TEST<span class="dot"></span></h1></div>';
-    h += '<p class="lead">Day를 골라 <b>단어의 모든 뜻</b>을 맞혀 보세요. 답을 내면 책처럼 모든 뜻·기출 예문·파생어가 펼쳐지고, 맞힐 때마다 단어 옆 <b>□□□□□</b> 다섯 칸이 하나씩 채워집니다. 총 ' + DAYS.length + ' Days · ' + total + '단어</p>';
+    h += '<p class="lead">Day를 골라 <b>단어의 모든 뜻</b>을 맞혀 보세요. 답을 내면 책처럼 모든 뜻과 기출 예문, 파생어가 펼쳐지고, 맞힐 때마다 단어 옆 <b>□□□□□</b> 다섯 칸이 하나씩 채워집니다. 총 ' + DAYS.length + ' Days, ' + total + '단어</p>';
     h += '<div class="home-tools"><button class="btn ghost sm" data-act="wrongnote"' + (wrongN ? '' : ' disabled') + '>오답 노트 ' + wrongN + '</button></div>';
     let lastCh = 0;
     DAYS.forEach(d => {
@@ -78,7 +78,7 @@
       const done = d.words.filter(w => (store.box[wkey(d.day, w)] || 0) >= 1).length;
       const best = store.best[d.day];
       h += '<button class="day" data-day="' + d.day + '">' + (best != null ? '<span class="best">' + best + '%</span>' : '') +
-        '<div class="dn">Day ' + d.day + '</div><div class="meta">' + d.words.length + '단어 · 맞힌 단어 ' + done + '</div>' +
+        '<div class="dn">Day ' + d.day + '</div><div class="meta">' + d.words.length + '단어, 맞힌 단어 ' + done + '</div>' +
         '<div class="bar"><i style="width:' + Math.round(done / d.words.length * 100) + '%"></i></div></button>';
     });
     h += '</div><p class="foot">학습 기록은 이 기기의 브라우저에만 저장됩니다.</p>';
@@ -95,7 +95,7 @@
     let h = '<div class="day-hero"><span class="big">Day ' + n + '</span><span class="big-o">Day ' + n + '</span></div>';
     h += '<div class="panel"><h3>단어 공부</h3><p>책 순서대로 단어를 훑어봅니다. 뜻 가리기를 켜면 분홍색 뜻이 가려지고, 누르면 하나씩 보입니다.</p><button class="btn ghost" data-act="study" data-day="' + n + '">Day ' + n + ' 단어장 보기</button></div>';
     h += '<div class="panel"><h3>VOCA TEST</h3><p>객관식은 보기 중 <b>맞는 뜻을 모두</b> 고르고, 주관식은 아는 뜻을 모두 씁니다. 뜻을 하나라도 놓치면 오답입니다.</p>';
-    h += '<div class="seg" id="modeSeg"><button data-mode="choice" class="' + (p.mode === 'choice' ? 'on' : '') + '">객관식 · 모든 뜻 고르기</button><button data-mode="type" class="' + (p.mode === 'type' ? 'on' : '') + '">주관식 · 뜻 쓰기</button></div>';
+    h += '<div class="seg" id="modeSeg"><button data-mode="choice" class="' + (p.mode === 'choice' ? 'on' : '') + '">객관식 (모든 뜻 고르기)</button><button data-mode="type" class="' + (p.mode === 'type' ? 'on' : '') + '">주관식 (뜻 쓰기)</button></div>';
     h += '<label class="chk"><input type="checkbox" id="optShuffle" ' + (p.order === 'shuffle' ? 'checked' : '') + '>순서 섞기</label>';
     h += '<div class="row"><button class="btn" data-act="test" data-day="' + n + '" data-set="all">전체 ' + d.words.length + '문제 시작</button>';
     h += '<button class="btn ghost" data-act="test" data-day="' + n + '" data-set="notmast"' + (notMast && notMast < d.words.length ? '' : ' disabled') + '>□ 다 못 채운 단어 ' + notMast + '</button>';
@@ -155,7 +155,7 @@
     h += '<div class="q-instr"><span class="n">' + (s.i + 1) + '</span>' + (s.mode === 'choice' ? '다음 영어 단어의 우리말 뜻을 <u>모두</u> 고르시오.' : '다음 영어 단어에 해당하는 우리말 뜻을 모두 쓰시오.') + '</div>';
     h += '<div class="qcard"><span class="tab">Day ' + d + '</span><div class="entry-top" style="margin-right:26px">' + (w.f ? '<span class="fbadge">f: ' + esc(w.f) + '</span>' : '') + '<span class="leader"></span>' + boxesHTML(wkey(d, w)) + '</div>';
     h += '<div class="hw">' + esc(w.w) + '</div>';
-    h += '<div class="hint">뜻 <b>' + nU + '개</b>' + (w.s.length > 1 ? ' · 품사/의미 ' + w.s.length + '갈래' : '') + '</div>';
+    h += '<div class="hint">뜻 <b>' + nU + '개</b>' + (w.s.length > 1 ? ', 품사/의미 ' + w.s.length + '갈래' : '') + '</div>';
     if (s.mode === 'choice') {
       s.choices = buildChoices(item); s.sel = new Set();
       h += '<div class="choices">' + s.choices.map((c, i) => '<button class="choice" data-ci="' + i + '"><span class="ck"></span>' + (c.p ? '<span class="pos">' + esc(c.p) + '</span>' : '') + '<span>' + esc(c.m) + '</span></button>').join('') + '</div>';
@@ -259,7 +259,7 @@
     if (dayNum && s.full && !partial) store.best[dayNum] = Math.max(store.best[dayNum] || 0, pct);
     save();
     let h = headHTML().replace('width:' + (s.i / s.list.length * 100), 'width:100');
-    h += '<div class="result-score"><span class="v">' + s.score + '</span><span class="t">/ ' + total + ' · ' + pct + '%</span></div>' + (partial ? '<p class="lead">중간에 그만둔 시험이라 최고 점수에는 기록되지 않아요.</p>' : '');
+    h += '<div class="result-score"><span class="v">' + s.score + '</span><span class="t">/ ' + total + ' (' + pct + '%)</span></div>' + (partial ? '<p class="lead">중간에 그만둔 시험이라 최고 점수에는 기록되지 않아요.</p>' : '');
     h += '<p class="lead">' + (s.wrong.length ? '틀린 단어 ' + s.wrong.length + '개를 다시 보고, 한 번 더 풀어 보세요.' : '모두 맞혔어요! 다섯 칸을 다 채울 때까지 반복해 보세요.') + '</p>';
     h += '<div class="row">' + (s.wrong.length ? '<button class="btn" data-act="retry">틀린 단어 다시 풀기</button>' : '') + (dayNum ? '<button class="btn ghost" data-act="again">처음부터 다시</button><button class="btn ghost" data-day="' + dayNum + '" data-act="day">Day ' + dayNum + '로</button>' : '') + '<button class="btn ghost" data-act="home">Day 목록</button></div>';
     if (s.wrong.length) {
