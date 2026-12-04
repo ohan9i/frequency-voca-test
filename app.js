@@ -282,11 +282,11 @@
       return;
     }
     s.synced = true;
-    const suffix = { retry: ' 다시 풀기', wrong: ' 틀린 단어', notmast: ' 남은 단어' }[s.kind] || '';
-    const label = dayNum ? 'Day ' + dayNum + suffix : '오답 노트';
+    const suffix = { retry: '(오답 재시험)', wrong: '(틀린 단어)', notmast: '(남은 단어)' }[s.kind] || '';
+    const label = dayNum ? 'DAY' + dayNum + suffix : '오답노트';
     box.innerHTML = '<span>학습계획에 기록하는 중…</span>';
     P.record({ label, score: s.score, total, pct, partial: !!partial, mode: s.mode === 'type' ? '주관식' : '객관식', wrong: s.wrong.map(x => x.w.w) })
-      .then(r => { box.className = 'sync ok'; box.innerHTML = '<span>학습계획 \'' + esc(r.space) + '\' 오늘 날짜에 기록했어요.</span> <a href="' + P.plannerUrl + '" target="_blank" rel="noopener">보러 가기</a>'; })
+      .then(r => { box.className = 'sync ok'; box.innerHTML = '<span>학습계획 \'' + esc(r.space) + '\' 오늘 [영어]에 \'' + esc(r.line) + '\'' + (r.created ? ' 항목을 새로 만들어' : '') + ' 적었어요.</span> <a href="' + P.plannerUrl + '" target="_blank" rel="noopener">보러 가기</a>'; })
       .catch(e => { s.synced = false; box.className = 'sync err'; box.innerHTML = '<span>학습계획에 기록하지 못했어요: ' + esc(e.message || e) + '</span> <button class="btn ghost sm" data-act="resync">다시 시도</button>'; s._resync = () => syncResult(s, total, pct, partial, dayNum); });
   }
 
@@ -363,4 +363,8 @@
   }
   window.addEventListener('hashchange', route);
   route();
+  // 예전 방식으로 학습계획에 적힌 기록이 있으면 한 번 새 방식으로 옮긴다.
+  if (window.PlannerSync && window.PlannerSync.loggedIn()) {
+    window.PlannerSync.migrateOld().then(n => { if (n) toast('예전 기록 ' + n + '개를 [영어] 아래로 옮겼어요'); }).catch(e => console.warn('planner migrate', e));
+  }
 })();
