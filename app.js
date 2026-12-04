@@ -11,8 +11,81 @@
   let store;
   try { store = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { store = {}; }
   store.box = store.box || {}; store.wrong = store.wrong || {}; store.best = store.best || {}; store.pref = store.pref || { mode: 'choice', order: 'shuffle' };
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+  const save = (quiet) => { if (!quiet) store.u = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} if (!quiet) pushLater(); };
   const wkey = (d, w) => d + '|' + w.w;
+
+  // ── 다른 기기와 진도 맞추기 (학습계획 계정에 저장) ──
+  // 계정에 저장하는 모양: Day마다 "단어별 칸 수(0~5).틀린 단어 표시(0/1)", 최고 점수, 설정, 마지막 수정 시각
+  function packProgress() {
+    const days = {};
+    DAYS.forEach(d => {
+      let b = '', w = '';
+      d.words.forEach(x => { const k = wkey(d.day, x); b += Math.min(5, store.box[k] || 0); w += store.wrong[k] ? '1' : '0'; });
+      if (/[1-5]/.test(b) || w.indexOf('1') >= 0) days[d.day] = b + '.' + w;
+    });
+    return { v: 1, u: store.u || 0, days, best: store.best, pref: store.pref };
+  }
+  function mergeProgress(r) {
+    if (!r || r.v !== 1 || !r.days) return false;
+    const newer = (r.u || 0) > (store.u || 0); let changed = false;
+    DAYS.forEach(d => {
+      const str = r.days[d.day] || ''; const parts = str.split('.'); const b = parts[0] || '', w = parts[1] || '';
+      d.words.forEach((x, i) => {
+        const k = wkey(d.day, x); const rb = +b[i] || 0;
+        if (rb > (store.box[k] || 0)) { store.box[k] = rb; changed = true; }
+        if (newer) {
+          const rw = w[i] === '1';
+          if (rw && !store.wrong[k]) { store.wrong[k] = r.u; changed = true; }
+          if (!rw && store.wrong[k]) { delete store.wrong[k]; changed = true; }
+        }
+      });
+    });
+    Object.keys(r.best || {}).forEach(d => { if ((r.best[d] || 0) > (store.best[d] || 0)) { store.best[d] = r.best[d]; changed = true; } });
+    if (newer) { if (r.pref) Object.assign(store.pref, r.pref); store.u = r.u; }
+    return changed;
+  }
+  let pushTimer = null, syncReady = false;
+  function pushLater(now) {
+    const P = window.PlannerSync; if (!P || !P.loggedIn() || !syncReady) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => { pushTimer = null; P.saveProgress(packProgress()).catch(e => console.warn('progress push', e)); }, now ? 0 : 2500);
+  }
+  function pullProgress() {
+    const P = window.PlannerSync; if (!P || !P.loggedIn()) return;
+    P.loadProgress().then(r => {
+      const localNewer = (store.u || 0) > ((r && r.u) || 0);
+      const changed = mergeProgress(r);
+      syncReady = true;
+      if (changed) { save(true); if (!state) route(); toast('다른 기기에서 한 학습 기록을 불러왔어요'); }
+      if (localNewer || changed) pushLater(true);
+    }).catch(e => { syncReady = true; console.warn('progress pull', e); });
+  }
+  window.addEventListener('pagehide', () => { if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; const P = window.PlannerSync; P && P.saveProgress(packProgress()).catch(() => {}); } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !state) pullProgress(); });
+
+  // ── 발음 듣기 (미국 영어) ──
+  const TTS = window.speechSynthesis;
+  let voice = null;
+  function pickVoice() {
+    if (!TTS) return;
+    const vs = TTS.getVoices().filter(v => /^en[-_]US/i.test(v.lang));
+    const pref = ['Samantha', 'Google US English', 'Microsoft Aria', 'Microsoft Jenny', 'Microsoft Guy', 'Allison', 'Ava', 'Alex'];
+    voice = pref.map(n => vs.find(v => v.name.indexOf(n) >= 0)).find(Boolean) || vs.find(v => v.localService) || vs[0] || null;
+  }
+  if (TTS) { pickVoice(); if (TTS.addEventListener) TTS.addEventListener('voiceschanged', pickVoice); }
+  const CITE = /\(\d{2}\.[^)]*\)/g;
+  function sayText(t) {
+    return String(t).replace(CITE, ' ').replace(/\(pl\.[^)]*\)/g, '').replace(/([a-z])\(([a-z]+)\)/gi, '$1$2').replace(/\([^)]*\)/g, ' ').replace(/[~\[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function speak(text) {
+    if (!TTS || !window.SpeechSynthesisUtterance) { toast('이 브라우저에서는 발음 듣기가 안 돼요'); return; }
+    TTS.cancel();
+    const u = new SpeechSynthesisUtterance(sayText(text));
+    u.lang = 'en-US'; if (voice) u.voice = voice; u.rate = 0.92;
+    TTS.speak(u);
+  }
+  const SPK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+  const spk = (text, label) => '<button class="spk" type="button" data-say="' + esc(text) + '" aria-label="' + (label || '발음 듣기') + '">' + SPK + '</button>';
 
   function toast(msg) {
     const t = document.getElementById('toast');
@@ -29,8 +102,9 @@
     for (let i = 0; i < 5; i++) h += '<i class="' + (i < n ? 'on' : '') + '"></i>';
     return h + '</span>';
   }
-  function markWord(text, w) {
+  function markWord(text, w, c) {
     // 예문 속 표제어(변화형 포함)를 분홍색으로
+    if (c) return esc(text.slice(0, c[0])) + '<mark>' + esc(text.slice(c[0], c[1])) + '</mark>' + esc(text.slice(c[1]));
     const base = w.w.replace(/\(.*$/, '').trim().split(/\s+/)[0].toLowerCase();
     if (!base || base.length < 2) return esc(text);
     const stem = base.length > 4 ? base.slice(0, base.length - (/(e|y)$/.test(base) ? 1 : 0)) : base;
@@ -42,7 +116,7 @@
     s.parts.forEach(p => { if (p.p) h += '<span class="pos">' + esc(p.p) + '</span>'; h += '<span class="mean">' + esc(p.m) + '</span>'; });
     h += '</div>';
     if (s.pt) h += '<div class="pattern">' + esc(s.pt) + '</div>';
-    if (s.e || s.k) h += '<div class="ex">' + (s.e ? '<div class="e">' + markWord(s.e, w) + '</div>' : '') + (s.k ? '<div class="k">' + esc(s.k) + '</div>' : '') + '</div>';
+    if (s.e || s.k) h += '<div class="ex">' + (s.e ? '<div class="e">' + markWord(s.e, w, s.c) + spk(s.e, '예문 듣기') + '</div>' : '') + (s.k ? '<div class="k">' + esc(s.k) + '</div>' : '') + '</div>';
     return h + '</div>';
   }
   function entryHTML(d, w, opts) {
@@ -50,13 +124,13 @@
     const k = wkey(d, w);
     let h = '<article class="entry">';
     h += '<div class="entry-top">' + (w.f ? '<span class="fbadge">f: ' + esc(w.f) + '</span>' : '') + '<span class="leader"></span>' + boxesHTML(k) + '</div>';
-    h += '<div class="hw ' + (opts.small ? 'sm' : '') + '">' + esc(w.w) + '</div>';
+    h += '<div class="hw ' + (opts.small ? 'sm' : '') + '"><span class="say" data-say="' + esc(w.w) + '">' + esc(w.w) + '</span>' + spk(w.w) + '</div>';
     h += '<div class="senses">' + w.s.map((s, si) => senseHTML(w, s, si, opts.marks ? opts.marks[si] : '')).join('') + '</div>';
     if (w.d && w.d.length) {
       let c = 0, cf = 0;
       h += '<div class="derivs">' + w.d.map(x => {
         const lab = x.cf ? 'cf' + (++cf) : String(++c);
-        return '<div class="drv"><span class="dnum ' + (x.cf ? 'cf' : '') + '">' + lab + '</span><span><span class="de">' + esc(x.e) + '</span> <span class="dk">' + esc(x.k) + '</span></span></div>';
+        return '<div class="drv"><span class="dnum ' + (x.cf ? 'cf' : '') + '">' + lab + '</span><span><span class="de say" data-say="' + esc(x.e) + '">' + esc(x.e) + '</span> <span class="dk">' + esc(x.k) + '</span></span></div>';
       }).join('') + '</div>';
     }
     (w.t || []).forEach(t => { h += '<div class="tip"><b>센티</b><span>' + esc(t) + '</span></div>'; });
@@ -83,7 +157,7 @@
         '<div class="dn">Day ' + d.day + '</div><div class="meta">' + d.words.length + '단어, 맞힌 단어 ' + done + '</div>' +
         '<div class="bar"><i style="width:' + Math.round(done / d.words.length * 100) + '%"></i></div></button>';
     });
-    h += '</div><p class="foot">학습 기록은 이 기기의 브라우저에만 저장됩니다.</p>';
+    h += '</div><p class="foot">' + (P && P.loggedIn() ? '학습 기록은 학습계획 계정에 저장돼서 휴대폰, 노트북 어디서 열어도 이어서 할 수 있어요.' : '학습 기록은 이 기기에만 저장돼요. 학습계획에 로그인하면 다른 기기와도 이어져요.') + '</p>';
     $app.innerHTML = h;
     window.scrollTo(0, 0);
   }
@@ -96,10 +170,10 @@
     const p = store.pref;
     let h = '<div class="day-hero"><span class="big">Day ' + n + '</span><span class="big-o">Day ' + n + '</span></div>';
     h += '<div class="panel"><h3>단어 공부</h3><p>책 순서대로 단어를 훑어봅니다. 뜻 가리기를 켜면 분홍색 뜻이 가려지고, 누르면 하나씩 보입니다.</p><button class="btn ghost" data-act="study" data-day="' + n + '">Day ' + n + ' 단어장 보기</button></div>';
-    h += '<div class="panel"><h3>VOCA TEST</h3><p>객관식은 보기 중 <b>맞는 뜻을 모두</b> 고르고, 주관식은 아는 뜻을 모두 씁니다. 뜻을 하나라도 놓치면 오답입니다.</p>';
-    h += '<div class="seg" id="modeSeg"><button data-mode="choice" class="' + (p.mode === 'choice' ? 'on' : '') + '">객관식 (모든 뜻 고르기)</button><button data-mode="type" class="' + (p.mode === 'type' ? 'on' : '') + '">주관식 (뜻 쓰기)</button></div>';
+    h += '<div class="panel"><h3>VOCA TEST</h3><p>객관식은 보기 중 <b>맞는 뜻을 모두</b> 고릅니다. 주관식은 <b>뜻마다 한 문제</b>씩, 그 뜻의 기출 예문 빈칸에 들어갈 단어를 씁니다. 한 단어의 뜻을 모두 맞혀야 □ 한 칸이 채워져요.</p>';
+    h += '<div class="seg" id="modeSeg"><button data-mode="choice" class="' + (p.mode === 'choice' ? 'on' : '') + '">객관식 (모든 뜻 고르기)</button><button data-mode="type" class="' + (p.mode === 'type' ? 'on' : '') + '">주관식 (예문 빈칸 쓰기)</button></div>';
     h += '<label class="chk"><input type="checkbox" id="optShuffle" ' + (p.order === 'shuffle' ? 'checked' : '') + '>순서 섞기</label>';
-    h += '<div class="row"><button class="btn" data-act="test" data-day="' + n + '" data-set="all">전체 ' + d.words.length + '문제 시작</button>';
+    h += '<div class="row"><button class="btn" data-act="test" data-day="' + n + '" data-set="all">전체 ' + qCount(d.words.map(w => ({ d: n, w })), p.mode) + '문제 시작</button>';
     h += '<button class="btn ghost" data-act="test" data-day="' + n + '" data-set="notmast"' + (notMast && notMast < d.words.length ? '' : ' disabled') + '>□ 다 못 채운 단어 ' + notMast + '</button>';
     h += '<button class="btn ghost" data-act="test" data-day="' + n + '" data-set="wrong"' + (wrongIn ? '' : ' disabled') + '>틀린 단어 ' + wrongIn + '</button></div></div>';
     $app.innerHTML = h;
@@ -118,10 +192,26 @@
 
   // ── 시험 ──
   let state = null;
+  // 주관식은 뜻(갈래)마다 한 문제: 그 뜻의 기출 예문에서 단어 자리를 비운다
+  function expand(list) {
+    const out = [];
+    list.forEach(x => { if (x.si != null) out.push(x); else x.w.s.forEach((s, si) => out.push({ d: x.d, w: x.w, si })); });
+    return out;
+  }
+  function byWord(list) {
+    const seen = new Set(), out = [];
+    list.forEach(x => { const k = wkey(x.d, x.w); if (!seen.has(k)) { seen.add(k); out.push({ d: x.d, w: x.w }); } });
+    return out;
+  }
+  const qCount = (list, mode) => mode === 'type' ? expand(list).length : byWord(list).length;
   function startTest(list, label) {
     if (!list.length) { toast('풀 문제가 없어요'); return; }
     const p = store.pref;
-    state = { list: p.order === 'shuffle' ? shuffle(list) : list.slice(), i: 0, score: 0, wrong: [], label, mode: p.mode, answered: false };
+    let q = p.mode === 'type' ? expand(list) : byWord(list);
+    q = p.order === 'shuffle' ? shuffle(q) : q;
+    const tally = {};
+    q.forEach(x => { const k = wkey(x.d, x.w); (tally[k] = tally[k] || { left: 0, bad: 0 }).left++; });
+    state = { list: q, i: 0, score: 0, wrong: [], label, mode: p.mode, answered: false, tally };
     question();
   }
   function headHTML() {
@@ -149,20 +239,55 @@
     for (const s of set) { if (!s || !t) continue; const a = t.split(','), b = s.split(','); if (a.some(x => x.length > 1 && b.includes(x))) return true; }
     return false;
   }
+  function norm(t) {
+    return String(t).replace(/\(.*?\)|\[.*?\]/g, m => m.length < 6 ? '' : m).replace(/[~\-…'"‘’“”]/g, '').replace(/^\s*(을|를|에|에게|와|과|의|이|가|으로|로)\s+/, '').replace(/\s+/g, '').replace(/[\/;]/g, ',').toLowerCase();
+  }
+
+  // 빈칸 문제: 그 뜻의 예문 가운데 단어가 들어 있는 한 문장(출처 포함)
+  function clozeOf(s) {
+    if (!s || !s.e || !s.c) return null;
+    const segs = []; let a = 0, m; const re = new RegExp(CITE.source, 'g');
+    while ((m = re.exec(s.e))) { segs.push([a, m.index + m[0].length]); a = m.index + m[0].length; }
+    if (a < s.e.length) segs.push([a, s.e.length]);
+    const g = segs.find(x => x[0] <= s.c[0] && s.c[1] <= x[1]) || [0, s.e.length];
+    return { pre: s.e.slice(g[0], s.c[0]).replace(/^\s+/, ''), ans: s.e.slice(s.c[0], s.c[1]), post: s.e.slice(s.c[1], g[1]).replace(/\s+$/, '') };
+  }
+  const cleanAns = t => String(t).toLowerCase().replace(/[’‘`]/g, "'").replace(/[^a-z' -]/g, '').replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  function baseForms(w) {
+    const x = w.w.replace(/\(pl\.[^)]*\)/g, '').trim(); const out = new Set();
+    out.add(x.replace(/\(([a-z]+)\)/gi, '$1').replace(/\([^)]*\)/g, ''));
+    out.add(x.replace(/\([^)]*\)/g, ''));
+    (x.match(/\(([a-z ]+)\)/gi) || []).forEach(p => out.add(p.slice(1, -1)));
+    return [...out].map(cleanAns).filter(Boolean);
+  }
+  function senseHead(s) {
+    return '<div class="s-head">' + s.parts.map(p => (p.p ? '<span class="pos">' + esc(p.p) + '</span>' : '') + '<span class="mean">' + esc(p.m) + '</span>').join('') + '</div>';
+  }
+
   function question() {
     const s = state; s.answered = false;
     const item = s.list[s.i]; const { d, w } = item;
-    const nU = units(w).length;
     let h = headHTML();
-    h += '<div class="q-instr"><span class="n">' + (s.i + 1) + '</span>' + (s.mode === 'choice' ? '다음 영어 단어의 우리말 뜻을 <u>모두</u> 고르시오.' : '다음 영어 단어에 해당하는 우리말 뜻을 모두 쓰시오.') + '</div>';
-    h += '<div class="qcard"><span class="tab">Day ' + d + '</span><div class="entry-top" style="margin-right:26px">' + (w.f ? '<span class="fbadge">f: ' + esc(w.f) + '</span>' : '') + '<span class="leader"></span>' + boxesHTML(wkey(d, w)) + '</div>';
-    h += '<div class="hw">' + esc(w.w) + '</div>';
-    h += '<div class="hint">뜻 <b>' + nU + '개</b>' + (w.s.length > 1 ? ', 품사/의미 ' + w.s.length + '갈래' : '') + '</div>';
     if (s.mode === 'choice') {
+      const nU = units(w).length;
+      h += '<div class="q-instr"><span class="n">' + (s.i + 1) + '</span>다음 영어 단어의 우리말 뜻을 <u>모두</u> 고르시오.</div>';
+      h += '<div class="qcard"><span class="tab">Day ' + d + '</span><div class="entry-top" style="margin-right:26px">' + (w.f ? '<span class="fbadge">f: ' + esc(w.f) + '</span>' : '') + '<span class="leader"></span>' + boxesHTML(wkey(d, w)) + '</div>';
+      h += '<div class="hw"><span class="say" data-say="' + esc(w.w) + '">' + esc(w.w) + '</span>' + spk(w.w) + '</div>';
+      h += '<div class="hint">뜻 <b>' + nU + '개</b>' + (w.s.length > 1 ? ', 품사/의미 ' + w.s.length + '갈래' : '') + '</div>';
       s.choices = buildChoices(item); s.sel = new Set();
       h += '<div class="choices">' + s.choices.map((c, i) => '<button class="choice" data-ci="' + i + '"><span class="ck"></span>' + (c.p ? '<span class="pos">' + esc(c.p) + '</span>' : '') + '<span>' + esc(c.m) + '</span></button>').join('') + '</div>';
     } else {
-      h += '<textarea class="typebox" id="typed" placeholder="예) 의미하다, 의도하다, 비열한, 평균 — 쉼표로 구분해서 아는 뜻을 모두 쓰세요"></textarea>';
+      const sn = w.s[item.si]; const cz = clozeOf(sn); const first = (cz ? cz.ans : baseForms(w)[0] || w.w).trim()[0] || '';
+      h += '<div class="q-instr"><span class="n">' + (s.i + 1) + '</span>' + (cz ? '빈칸에 들어갈 단어를 문장에 맞는 형태로 쓰시오.' : '다음 뜻을 가진 영어 단어를 쓰시오.') + '</div>';
+      h += '<div class="qcard"><span class="tab">Day ' + d + '</span><div class="entry-top" style="margin-right:26px">' + (w.f ? '<span class="fbadge">f: ' + esc(w.f) + '</span>' : '') + '<span class="leader"></span>' + boxesHTML(wkey(d, w)) + '</div>';
+      h += '<div class="sense cloze"><div class="s-head"><span class="num">' + (item.si + 1) + '</span>' + senseHead(sn).replace(/^<div class="s-head">|<\/div>$/g, '') + '</div>';
+      if (cz) {
+        const len = Math.max(2, cz.ans.length - 1);
+        h += '<div class="ex"><div class="e">' + esc(cz.pre) + '<span class="blank"><b>' + esc(first) + '</b><i style="width:' + Math.min(12, len * 0.5 + 0.5).toFixed(1) + 'em"></i></span>' + esc(cz.post) + '</div></div>';
+      }
+      h += '</div>';
+      h += '<div class="hint">' + (w.s.length > 1 ? '이 단어의 뜻 ' + w.s.length + '갈래 가운데 ' + (item.si + 1) + '번, ' : '') + '<b>' + esc(first) + '</b>로 시작</div>';
+      h += '<input class="typeline" id="typed" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="' + esc(first) + '로 시작하는 단어">';
     }
     h += '<div class="actions"><button class="btn" data-act="check">정답 확인</button><button class="btn ghost" data-act="dunno">모르겠어요</button><span class="spacer"></span><button class="btn ghost sm" data-act="quit">그만하기</button></div>';
     h += '<div id="reveal"></div></div>';
@@ -171,41 +296,11 @@
     const ta = document.getElementById('typed'); if (ta) ta.focus();
   }
 
-  // 주관식 채점: 뜻 갈래마다 쉼표로 나눈 표현 중 하나라도 맞으면 그 뜻은 맞힌 것으로
-  function norm(t) {
-    return String(t).replace(/\(.*?\)|\[.*?\]/g, m => m.length < 6 ? '' : m).replace(/[~\-·…'"‘’“”]/g, '').replace(/^\s*(을|를|에|에게|와|과|의|이|가|으로|로)\s+/, '').replace(/\s+/g, '').replace(/[\/;]/g, ',').toLowerCase();
-  }
-  function variants(m) {
-    const out = new Set();
-    String(m).replace(/\([^)]*\)/g, ' ').replace(/[↔].*$/, '').split(/[,\/;]/).forEach(x => {
-      x = x.trim(); if (!x) return;
-      // 괄호 선택어: 의도[작정]이다 -> 의도이다, 작정이다 / (문서에) 명시하다 -> 명시하다
-      const br = x.match(/^(.*?)\[(.+?)\](.*)$/);
-      if (br) { out.add(br[1] + br[3]); out.add(br[1].replace(/\S+$/, '') + br[2] + br[3]); }
-      out.add(x.replace(/\(.*?\)/g, '')); out.add(x.replace(/[()]/g, ''));
-    });
-    return [...out].map(v => v.replace(/[~\-·…'"‘’“”]/g, '').replace(/^(을|를|에|에게|와|과|의|이|가|으로|로|에서)\s+/, '').replace(/\s+/g, '')).filter(v => v.length);
-  }
-  const stripEnd = v => v.replace(/(하다|되다|이다|하는|한|적인|적|의|다|게|히|이|스러운|스럽다)$/, '');
-  function matchUnit(answers, m) {
-    const vs = variants(m);
-    return answers.some(a => vs.some(v => {
-      if (!a) return false;
-      if (a === v) return true;
-      const A = stripEnd(a), V = stripEnd(v);
-      if (A.length >= 1 && A === V) return true;
-      if (V.length >= 2 && A.length >= 2 && (a.includes(V) || v.includes(A))) return true;
-      return false;
-    }));
-  }
-
   function check(giveUp) {
     const s = state; if (s.answered) return; s.answered = true;
-    const item = s.list[s.i]; const { d, w } = item; const k = wkey(d, w);
-    const U = units(w);
-    const hitSense = w.s.map(() => true);
-    let ok;
+    const item = s.list[s.i]; const { w } = item;
     if (s.mode === 'choice') {
+      const hitSense = w.s.map(() => true);
       const btns = $app.querySelectorAll('.choice');
       let allRight = !giveUp;
       s.choices.forEach((c, i) => {
@@ -215,39 +310,53 @@
         else if (!c.ok && on) { b.classList.add('wrong'); allRight = false; }
         b.disabled = true;
       });
-      ok = allRight;
-    } else {
-      const raw = (document.getElementById('typed') || {}).value || '';
-      const answers = giveUp ? [] : raw.split(/[,\/\n;]+|\s{2,}/).map(x => x.trim()).filter(Boolean).flatMap(x => [x, ...x.split(/\s+/)]).map(x => x.replace(/[~\-·…'"‘’“”]/g, '').replace(/\s+/g, ''));
-      U.forEach(u => { if (!matchUnit(answers, u.m)) hitSense[u.si] = false; });
-      ok = !giveUp && hitSense.every(Boolean);
-      document.getElementById('typed').disabled = true;
+      return finish(allRight, { marks: allRight ? null : hitSense.map(x => x ? 'hit' : 'miss'), missed: hitSense.filter(x => !x).length, giveUp });
     }
-    finish(ok, hitSense, giveUp);
+    const inp = document.getElementById('typed'); const typed = cleanAns(giveUp ? '' : inp.value); inp.disabled = true;
+    const cz = clozeOf(w.s[item.si]); const bases = baseForms(w);
+    const exact = cz ? cleanAns(cz.ans) : null;
+    const ok = !!typed && (typed === exact || bases.includes(typed));
+    const note = ok && cz && typed !== exact ? '문장 속 형태는 ' + cz.ans : '';
+    const marks = w.s.map((x, i) => i === item.si ? 'cur ' + (ok ? 'hit' : 'miss') : '');
+    finish(ok, { marks, typed: giveUp ? '' : inp.value.trim(), cz, note, giveUp });
   }
-  function finish(ok, hitSense, giveUp) {
+  function tally(item, ok) {
+    const k = wkey(item.d, item.w); const t = state.tally[k];
+    t.left--; if (!ok) { t.bad++; store.wrong[k] = Date.now(); }
+    return settle(k);
+  }
+  function settle(k) {
+    const t = state.tally[k];
+    if (t.left > 0 || t.bad > 0 || t.done) return false;
+    t.done = true; store.box[k] = Math.min(5, (store.box[k] || 0) + 1); delete store.wrong[k];
+    return true;
+  }
+  function finish(ok, o) {
     const s = state; const item = s.list[s.i]; const { d, w } = item; const k = wkey(d, w);
-    if (ok) { s.score++; store.box[k] = Math.min(5, (store.box[k] || 0) + 1); delete store.wrong[k]; }
-    else { s.wrong.push(item); store.wrong[k] = Date.now(); }
+    if (ok) s.score++; else s.wrong.push(item);
+    const filled = tally(item, ok);
     save();
-    const missed = hitSense.filter(x => !x).length;
-    let h = '<div class="reveal"><div class="verdict ' + (ok ? 'ok' : 'no') + '">' + (ok ? '정답! □ 한 칸 채움' : (giveUp ? '같이 외워 봐요' : '아쉬워요')) +
-      (ok ? '' : ' <small>' + (missed ? '놓친 뜻 ' + missed + '개' : '틀린 보기를 골랐어요') + '</small>') + '</div>';
-    const marks = hitSense.map(x => x ? 'hit' : 'miss');
-    h += entryHTML(d, w, { marks: ok ? null : marks, small: true });
-    h += '<div class="actions">' + (!ok && s.mode === 'type' && !giveUp ? '<button class="btn ghost" data-act="override">제가 맞았어요</button>' : '') +
-      '<span class="spacer"></span><button class="btn" data-act="next" id="nextBtn">' + (s.i + 1 < s.list.length ? '다음 단어 →' : '결과 보기') + '</button></div></div>';
+    let h = '<div class="reveal"><div class="verdict ' + (ok ? 'ok' : 'no') + '">' + (ok ? '정답!' + (filled ? ' □ 한 칸 채움' : '') : (o.giveUp ? '같이 외워 봐요' : '아쉬워요'));
+    if (s.mode === 'choice') h += ok ? '' : ' <small>' + (o.missed ? '놓친 뜻 ' + o.missed + '개' : '틀린 보기를 골랐어요') + '</small>';
+    else if (o.note) h += ' <small>' + esc(o.note) + '</small>';
+    else if (!ok && o.typed) h += ' <small>쓴 답: ' + esc(o.typed) + '</small>';
+    h += '</div>';
+    if (s.mode === 'type' && o.cz) h += '<div class="ex answer"><div class="e">' + esc(o.cz.pre) + '<mark>' + esc(o.cz.ans) + '</mark>' + esc(o.cz.post) + spk(o.cz.pre + o.cz.ans + o.cz.post, '예문 듣기') + '</div></div>';
+    h += entryHTML(d, w, { marks: o.marks, small: true });
+    h += '<div class="actions">' + (!ok && s.mode === 'type' && !o.giveUp && o.typed ? '<button class="btn ghost" data-act="override">제가 맞았어요</button>' : '') +
+      '<span class="spacer"></span><button class="btn" data-act="next" id="nextBtn">' + (s.i + 1 < s.list.length ? '다음 문제 →' : '결과 보기') + '</button></div></div>';
     const actions = $app.querySelector('.qcard > .actions'); if (actions) actions.remove();
     document.getElementById('reveal').innerHTML = h;
     $app.querySelector('.vt-box').textContent = s.score + ' / ' + s.list.length;
     const nb = document.getElementById('nextBtn'); if (nb) nb.focus({ preventScroll: true });
-    // 체크박스 갱신
     const tb = $app.querySelector('.qcard > .entry-top .boxes'); if (tb) tb.outerHTML = boxesHTML(k);
+    if (s.mode === 'type' && ok) speak(o.cz ? o.cz.ans : w.w);
   }
   function override() {
     const s = state; const item = s.list[s.i]; const k = wkey(item.d, item.w);
     s.wrong = s.wrong.filter(x => x !== item); s.score++;
-    store.box[k] = Math.min(5, (store.box[k] || 0) + 1); delete store.wrong[k]; save();
+    state.tally[k].bad--; if (state.tally[k].bad <= 0) delete store.wrong[k];
+    settle(k); save();
     toast('정답으로 바꿨어요'); next();
   }
   function next() {
@@ -259,14 +368,17 @@
     const s = state; const total = partial ? s.i : s.list.length; const pct = Math.round(s.score / total * 100);
     const dayNum = s.list.every(x => x.d === s.list[0].d) ? s.list[0].d : null;
     if (dayNum && s.full && !partial) store.best[dayNum] = Math.max(store.best[dayNum] || 0, pct);
-    save();
+    save(); pushLater(true);
     let h = headHTML().replace('width:' + (s.i / s.list.length * 100), 'width:100');
     h += '<div class="result-score"><span class="v">' + s.score + '</span><span class="t">/ ' + total + ' (' + pct + '%)</span></div>' + (partial ? '<p class="lead">중간에 그만둔 시험이라 최고 점수에는 기록되지 않아요.</p>' : '');
-    h += '<p class="lead">' + (s.wrong.length ? '틀린 단어 ' + s.wrong.length + '개를 다시 보고, 한 번 더 풀어 보세요.' : '모두 맞혔어요! 다섯 칸을 다 채울 때까지 반복해 보세요.') + '</p>';
-    h += '<div class="row">' + (s.wrong.length ? '<button class="btn" data-act="retry">틀린 단어 다시 풀기</button>' : '') + (dayNum ? '<button class="btn ghost" data-act="again">처음부터 다시</button><button class="btn ghost" data-day="' + dayNum + '" data-act="day">Day ' + dayNum + '로</button>' : '') + '<button class="btn ghost" data-act="home">Day 목록</button></div>';
+    h += '<p class="lead">' + (s.wrong.length ? '틀린 문제 ' + s.wrong.length + '개를 다시 보고, 한 번 더 풀어 보세요.' : '모두 맞혔어요! 다섯 칸을 다 채울 때까지 반복해 보세요.') + '</p>';
+    h += '<div class="row">' + (s.wrong.length ? '<button class="btn" data-act="retry">틀린 문제 다시 풀기</button>' : '') + (dayNum ? '<button class="btn ghost" data-act="again">처음부터 다시</button><button class="btn ghost" data-day="' + dayNum + '" data-act="day">Day ' + dayNum + '로</button>' : '') + '<button class="btn ghost" data-act="home">Day 목록</button></div>';
     h += '<div class="sync" id="syncBox"></div>';
     if (s.wrong.length) {
-      h += '<div class="wrong-list">' + s.wrong.map((x, i) => '<div class="wl"><span class="n">' + (i + 1) + '</span><span class="w">' + esc(x.w.w) + '</span><span class="m">' + esc(units(x.w).map(u => u.m).join(' / ')) + '</span></div>').join('') + '</div>';
+      h += '<div class="wrong-list">' + s.wrong.map((x, i) => {
+        const m = x.si != null ? x.w.s[x.si].parts.map(p => p.m).join(', ') : units(x.w).map(u => u.m).join(' / ');
+        return '<div class="wl"><span class="n">' + (i + 1) + '</span><span class="w say" data-say="' + esc(x.w.w) + '">' + esc(x.w.w) + '</span><span class="m">' + esc(m) + '</span></div>';
+      }).join('') + '</div>';
     }
     $app.innerHTML = h;
     window.scrollTo(0, 0);
@@ -307,7 +419,9 @@
     const c = e.target.closest('.choice');
     if (c && state && !state.answered) { const i = +c.dataset.ci; if (state.sel.has(i)) state.sel.delete(i); else state.sel.add(i); c.classList.toggle('on'); return; }
     const sm = e.target.closest('#modeSeg button');
-    if (sm) { store.pref.mode = sm.dataset.mode; save(); sm.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === sm)); return; }
+    if (sm) { store.pref.mode = sm.dataset.mode; save(); const y = window.scrollY; route(); window.scrollTo(0, y); return; }
+    const sayEl = e.target.closest('[data-say]');
+    if (sayEl) { speak(sayEl.dataset.say); return; }
     const hideOn = document.getElementById('studyList') && document.getElementById('studyList').classList.contains('hide-means');
     if (hideOn) { const se = e.target.closest('.sense, .drv'); if (se) { se.classList.toggle('show'); return; } }
     const b = e.target.closest('[data-act],[data-day]'); if (!b) return;
@@ -363,6 +477,7 @@
   }
   window.addEventListener('hashchange', route);
   route();
+  pullProgress();
   // 예전 방식으로 학습계획에 적힌 기록이 있으면 한 번 새 방식으로 옮긴다.
   if (window.PlannerSync && window.PlannerSync.loggedIn()) {
     window.PlannerSync.migrateOld().then(n => { if (n) toast('예전 기록 ' + n + '개를 [영어] 아래로 옮겼어요'); }).catch(e => console.warn('planner migrate', e));

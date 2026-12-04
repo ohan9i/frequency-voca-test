@@ -167,11 +167,30 @@
     return moved;
   }
 
+  // 단어 진도(칸 수, 틀린 단어, 최고 점수)는 학습계획 계정 정보(user_metadata)의 fq_voca 자리에 둔다.
+  // 그래서 같은 계정으로 로그인한 휴대폰, 노트북 어디서나 같은 진도가 보인다.
+  const META = 'fq_voca';
+  async function loadProgress() {
+    const { sb } = await signedIn();
+    const r = await sb.auth.getUser();
+    if (r.error) throw new Error(r.error.message);
+    const m = r.data && r.data.user && r.data.user.user_metadata;
+    return m && m[META] || null;
+  }
+  async function saveProgress(p) {
+    const { sb } = await signedIn();
+    const r = await sb.auth.updateUser({ data: { [META]: p } });
+    if (r.error) throw new Error(r.error.message);
+    return true;
+  }
+
   window.PlannerSync = {
     loggedIn: () => !!sessionKey(),
     email: () => { const u = storedUser(); return u && u.email || ''; },
     plannerUrl: location.origin + PLANNER_PATH,
     record,
     migrateOld,
+    loadProgress,
+    saveProgress,
   };
 })();

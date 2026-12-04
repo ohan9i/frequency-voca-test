@@ -189,3 +189,26 @@ main{max-width:880px;margin:0 auto;padding:22px 18px 90px}
 .sync:empty{display:none}
 .sync.ok{color:var(--ok)}
 .sync.err{color:#d25a57}
+
+/* ── 발음 듣기 ── */
+.spk{border:0;background:none;color:var(--pink);width:30px;height:30px;padding:4px;border-radius:50%;vertical-align:middle;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.spk svg{width:100%;height:100%}
+.spk:hover,.spk:active{background:var(--pink-wash);color:var(--pink-deep)}
+.hw .spk{width:36px;height:36px;margin-left:6px;transform:translateY(-3px)}
+.hw.sm .spk{width:30px;height:30px}
+.ex .spk{width:24px;height:24px;padding:3px;margin-left:4px;transform:translateY(-1px)}
+.say{cursor:pointer}
+.wl .w.say:hover,.de.say:hover{color:var(--pink-deep)}
+
+/* ── 주관식: 예문 빈칸 ── */
+.sense.cloze{margin:8px 0 6px}
+.sense.cloze .ex{font-size:17px;line-height:1.9;padding:12px 14px}
+.blank{display:inline-flex;align-items:flex-end;gap:1px;margin:0 2px;color:var(--pink-deep);font-weight:700}
+.blank i{display:inline-block;border-bottom:2px solid var(--pink);height:1.1em;transform:translateY(-3px)}
+.typeline{width:100%;border:1.5px solid #e6e6ea;border-radius:12px;padding:13px 14px;font-family:var(--en);font-size:18px;font-weight:600}
+.typeline:focus{outline:2px solid var(--pink);outline-offset:2px}
+.typeline:disabled{background:#fafafa;color:#888}
+.ex.answer{margin:0 0 12px;font-size:16px}
+.sense.cur{background:var(--pink-wash);border-radius:8px;padding:6px 6px 8px}
+.sense.cur.hit .mean::after{content:" ✓";color:var(--ok);font-weight:800}
+.sense.cur.miss .s-head::after{content:"이번 문제"}
