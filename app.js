@@ -371,12 +371,15 @@
     save(); pushLater(true);
     let h = headHTML().replace('width:' + (s.i / s.list.length * 100), 'width:100');
     h += '<div class="result-score"><span class="v">' + s.score + '</span><span class="t">/ ' + total + ' (' + pct + '%)</span></div>' + (partial ? '<p class="lead">중간에 그만둔 시험이라 최고 점수에는 기록되지 않아요.</p>' : '');
-    h += '<p class="lead">' + (s.wrong.length ? '틀린 문제 ' + s.wrong.length + '개를 다시 보고, 한 번 더 풀어 보세요.' : '모두 맞혔어요! 다섯 칸을 다 채울 때까지 반복해 보세요.') + '</p>';
+    h += '<p class="lead">' + (s.wrong.length ? '틀린 단어 ' + new Set(s.wrong.map(x => wkey(x.d, x.w))).size + '개(' + s.wrong.length + '문제)를 다시 보고, 한 번 더 풀어 보세요.' : '모두 맞혔어요! 다섯 칸을 다 채울 때까지 반복해 보세요.') + '</p>';
     h += '<div class="row">' + (s.wrong.length ? '<button class="btn" data-act="retry">틀린 문제 다시 풀기</button>' : '') + (dayNum ? '<button class="btn ghost" data-act="again">처음부터 다시</button><button class="btn ghost" data-day="' + dayNum + '" data-act="day">Day ' + dayNum + '로</button>' : '') + '<button class="btn ghost" data-act="home">Day 목록</button></div>';
     h += '<div class="sync" id="syncBox"></div>';
     if (s.wrong.length) {
-      h += '<div class="wrong-list">' + s.wrong.map((x, i) => {
-        const m = x.si != null ? x.w.s[x.si].parts.map(p => p.m).join(', ') : units(x.w).map(u => u.m).join(' / ');
+      // 같은 단어는 한 줄로: 틀린 뜻만 모아서 보여 준다
+      const groups = [], at = {};
+      s.wrong.forEach(x => { const k = wkey(x.d, x.w); if (at[k] == null) { at[k] = groups.length; groups.push({ w: x.w, si: [] }); } if (x.si != null) groups[at[k]].si.push(x.si); else groups[at[k]].all = true; });
+      h += '<div class="wrong-list">' + groups.map((x, i) => {
+        const m = x.all || !x.si.length ? units(x.w).map(u => u.m).join(' / ') : x.si.sort((a, b) => a - b).map(si => x.w.s[si].parts.map(p => p.m).join(', ')).join(' / ');
         return '<div class="wl"><span class="n">' + (i + 1) + '</span><span class="w say" data-say="' + esc(x.w.w) + '">' + esc(x.w.w) + '</span><span class="m">' + esc(m) + '</span></div>';
       }).join('') + '</div>';
     }
@@ -394,11 +397,9 @@
       return;
     }
     s.synced = true;
-    const suffix = { retry: '(오답 재시험)', wrong: '(틀린 단어)', notmast: '(남은 단어)' }[s.kind] || '';
-    const label = dayNum ? 'DAY' + dayNum + suffix : '오답노트';
     box.innerHTML = '<span>학습계획에 기록하는 중…</span>';
-    P.record({ label, score: s.score, total, pct, partial: !!partial, mode: s.mode === 'type' ? '주관식' : '객관식', wrong: s.wrong.map(x => x.w.w) })
-      .then(r => { box.className = 'sync ok'; box.innerHTML = '<span>학습계획 \'' + esc(r.space) + '\' 오늘 [영어]에 \'' + esc(r.line) + '\'' + (r.created ? ' 항목을 새로 만들어' : '') + ' 적었어요.</span> <a href="' + P.plannerUrl + '" target="_blank" rel="noopener">보러 가기</a>'; })
+    P.record({ day: dayNum, wrongOnly: s.kind === 'retry' || s.kind === 'wrong', score: s.score, total, pct, partial: !!partial, mode: s.mode === 'type' ? '주관식' : '객관식', wrong: s.wrong.map(x => x.w.w) })
+      .then(r => { box.className = 'sync ok'; box.innerHTML = '<span>학습계획 \'' + esc(r.space) + '\' 오늘 [영어]에 \'' + esc(r.line) + '\'' + (r.created ? ' 항목을 새로 만들어' : '') + ' 한 줄로 적었어요.</span> <a href="' + P.plannerUrl + '" target="_blank" rel="noopener">보러 가기</a>'; })
       .catch(e => { s.synced = false; box.className = 'sync err'; box.innerHTML = '<span>학습계획에 기록하지 못했어요: ' + esc(e.message || e) + '</span> <button class="btn ghost sm" data-act="resync">다시 시도</button>'; s._resync = () => syncResult(s, total, pct, partial, dayNum); });
   }
 
@@ -480,6 +481,6 @@
   pullProgress();
   // 예전 방식으로 학습계획에 적힌 기록이 있으면 한 번 새 방식으로 옮긴다.
   if (window.PlannerSync && window.PlannerSync.loggedIn()) {
-    window.PlannerSync.migrateOld().then(n => { if (n) toast('예전 기록 ' + n + '개를 [영어] 아래로 옮겼어요'); }).catch(e => console.warn('planner migrate', e));
+    window.PlannerSync.migrateOld().then(n => { if (n) toast('학습계획의 단어 시험 기록 ' + n + '곳을 한 줄로 정리했어요'); }).catch(e => console.warn('planner migrate', e));
   }
 })();

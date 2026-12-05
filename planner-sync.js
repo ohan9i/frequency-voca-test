@@ -101,29 +101,90 @@
     return id;
   }
 
-  // 그날의 [영어] 계획 아래에 세부 항목 한 줄을 추가하고 체크한다.
+  // ── 한 Day는 하루에 한 줄 ──
+  // "DAY3 test 38/42", 오답을 다시 풀면 같은 줄을 "DAY3 test 38/42 (오답 4/4)"로 고친다.
+  // 오답 노트 시험은 "오답노트 test 5/7" 한 줄.
+  const LINE_NEW = /^DAY(\d+) (?:test (\d+)\/(\d+)(?: \(오답 (\d+)\/(\d+)\))?|오답 test (\d+)\/(\d+))$/;
+  const LINE_OLD = /^DAY(\d+)\((오답 재시험|틀린 단어|남은 단어)\) test (\d+)\/(\d+)$/;
+  const NOTE = /^오답노트 test (\d+)\/(\d+)$/;
+  // 줄 하나를 {key, main:[a,b], wrong:[a,b]} 로 읽는다. 단어 시험 줄이 아니면 null.
+  function parseLine(text) {
+    const t = String(text).trim(); let m;
+    if ((m = t.match(LINE_NEW))) return m[6] != null ? { key: 'D' + m[1], day: +m[1], wrong: [+m[6], +m[7]] }
+      : { key: 'D' + m[1], day: +m[1], main: [+m[2], +m[3]], wrong: m[4] != null ? [+m[4], +m[5]] : null };
+    if ((m = t.match(LINE_OLD))) return m[2] === '남은 단어' ? { key: 'D' + m[1], day: +m[1], main: [+m[3], +m[4]] } : { key: 'D' + m[1], day: +m[1], wrong: [+m[3], +m[4]] };
+    if ((m = t.match(NOTE))) return { key: 'NOTE', note: [+m[1], +m[2]] };
+    return null;
+  }
+  function merge(a, b) { // b가 나중 기록
+    // 중간에 그만둔 시험은 그날 이미 더 많이 푼 기록을 덮어쓰지 않는다
+    if (b.partial && b.main && a.main && a.main[1] > b.main[1]) return a;
+    return { key: a.key, day: a.day, main: b.main || a.main || null, wrong: b.wrong || (b.main ? null : a.wrong) || null, note: b.note || a.note || null };
+  }
+  function lineText(r) {
+    if (r.key === 'NOTE') return '오답노트 test ' + r.note[0] + '/' + r.note[1];
+    if (!r.main) return 'DAY' + r.day + ' 오답 test ' + r.wrong[0] + '/' + r.wrong[1];
+    return 'DAY' + r.day + ' test ' + r.main[0] + '/' + r.main[1] + (r.wrong ? ' (오답 ' + r.wrong[0] + '/' + r.wrong[1] + ')' : '');
+  }
+  // 세부 항목 목록에서 같은 Day 줄을 하나로 합친다. 합친 줄은 처음 줄의 자리와 체크 상태를 그대로 쓴다.
+  function tidy(items, extra) {
+    const out = [], at = {}; let changed = false;
+    items.concat(extra ? [extra] : []).forEach(it => {
+      const r = parseLine(it.text);
+      if (!r) { out.push(it); return; }
+      if (it.partial) r.partial = true;
+      if (at[r.key] == null) { at[r.key] = out.length; out.push(Object.assign({}, it, { _r: r })); return; }
+      const first = out[at[r.key]]; first._r = merge(first._r, r); changed = true;
+    });
+    out.forEach(it => { if (it._r) { const t = lineText(it._r); if (t !== it.text) { it.text = t; changed = true; } delete it._r; } });
+    return { items: out, changed };
+  }
+
+  // 그날의 [영어] 계획 아래에 시험 결과를 적고 체크한다. 같은 Day 줄이 이미 있으면 그 줄을 고친다.
   // 그날 [영어] 계획이 없거나 고칠 권한이 없으면 [영어] 계획을 새로 만든다.
-  async function addLine(sb, space, uid, date, line) {
+  async function addLine(sb, space, uid, date, line, partial) {
     const found = await sb.from('tasks').select('id,title,date,details,detail_items,created_by,created_at')
       .eq('workspace_id', space.id).eq('date', date).is('deleted_at', null).order('created_at');
     if (found.error) throw new Error(found.error.message);
     const english = (found.data || []).filter(t => String(t.title).trim() === ENGLISH);
-    let taskId = null, detailId = null, created = false;
+    const key = (parseLine(line) || {}).key;
+    // 같은 Day 줄이 있는 [영어]를 먼저 고른다.
+    english.sort((a, b) => (itemsOf(b).some(i => (parseLine(i.text) || {}).key === key) ? 1 : 0) - (itemsOf(a).some(i => (parseLine(i.text) || {}).key === key) ? 1 : 0));
+    let taskId = null, detailId = null, created = false, text = line;
     for (const t of english) {
-      const items = itemsOf(t);
       const nid = t.id + '-vocab-' + Date.now();
+      const res = tidy(itemsOf(t), { id: nid, text: line, partial });
+      const mine = res.items.find(i => (parseLine(i.text) || {}).key === key);
       const up = await sb.rpc('update_task_content', { p_task_id: t.id, p_workspace_id: space.id, p_title: t.title, p_date: t.date,
-        p_items: items.concat([{ id: nid, text: line }]), p_request_id: null });
-      if (!up.error) { taskId = t.id; detailId = nid; break; }
+        p_items: res.items.map(i => ({ id: i.id, text: i.text })), p_request_id: null });
+      if (!up.error) { taskId = t.id; detailId = mine.id; text = mine.text; break; }
       if (up.error.code !== '42501') throw new Error(up.error.message);
     }
     if (!taskId) {
-      taskId = await newEnglishTask(sb, space, uid, date, line);
+      text = parseLine(line) ? lineText(parseLine(line)) : line;
+      taskId = await newEnglishTask(sb, space, uid, date, text);
       detailId = taskId + '-detail-0'; created = true;
     }
     const done = await sb.rpc('set_task_completion', { p_task_id: taskId, p_workspace_id: space.id, p_completed: true, p_detail_id: detailId });
     if (done.error) throw new Error('기록은 했지만 체크 표시는 못 했어요: ' + done.error.message);
-    return created;
+    return { created, text };
+  }
+
+  // 이미 흩어져 적힌 줄(같은 날 같은 Day 여러 줄)을 한 줄로 정리한다.
+  async function tidyAll(sb, uid) {
+    const r = await sb.from('tasks').select('id,title,date,details,detail_items,workspace_id,created_at')
+      .eq('title', ENGLISH).is('deleted_at', null).order('created_at');
+    if (r.error) throw new Error(r.error.message);
+    let n = 0;
+    for (const t of r.data || []) {
+      const res = tidy(itemsOf(t));
+      if (!res.changed) continue;
+      const up = await sb.rpc('update_task_content', { p_task_id: t.id, p_workspace_id: t.workspace_id, p_title: t.title, p_date: t.date,
+        p_items: res.items.map(i => ({ id: i.id, text: i.text })), p_request_id: null });
+      if (up.error) { if (up.error.code === '42501') continue; throw new Error(up.error.message); }
+      n++;
+    }
+    return n;
   }
 
   async function signedIn() {
@@ -133,14 +194,16 @@
     return { sb, uid: session.user.id };
   }
 
-  // 시험 결과를 오늘 [영어] 계획 아래 "DAY3 test 38/42"로 적는다.
+  // 시험 결과를 오늘 [영어] 계획 아래 "DAY3 test 38/42" 한 줄로 적는다.
+  // r.day 없으면 오답 노트, r.wrongOnly면 틀린 단어만 다시 푼 시험.
   async function record(r) {
     const { sb, uid } = await signedIn();
     const space = await workspace(sb, uid);
     if (!space) throw new Error('기록할 학습계획 공간이 없어요.');
-    const line = r.label + ' test ' + r.score + '/' + r.total;
-    const created = await addLine(sb, space, uid, localDate(), line);
-    return { space: space.name, line, created };
+    const line = !r.day ? '오답노트 test ' + r.score + '/' + r.total
+      : r.wrongOnly ? 'DAY' + r.day + ' 오답 test ' + r.score + '/' + r.total : 'DAY' + r.day + ' test ' + r.score + '/' + r.total;
+    const res = await addLine(sb, space, uid, localDate(), line, !!r.partial);
+    return { space: space.name, line: res.text, created: res.created };
   }
 
   // 예전 방식("영단어 Day 2 (5/42)" 계획)으로 적힌 기록을 새 방식으로 옮긴다.
@@ -159,12 +222,14 @@
       const m = String(t.title).match(OLD); if (!m) continue;
       const space = (spaces.data || []).find(x => x.id === t.workspace_id); if (!space) continue;
       const label = m[3] ? '오답노트' : 'DAY' + m[1] + (suffix[m[2]] || '');
+      // 위 label은 예전 형식이고, addLine이 한 줄로 합쳐 새 형식으로 고친다.
       await addLine(sb, space, uid, t.date, label + ' test ' + m[4] + '/' + m[5]);
       const del = await sb.rpc('archive_task', { p_task_id: t.id, p_workspace_id: t.workspace_id, p_request_id: null });
       if (del.error) throw new Error('새 방식으로 옮겼지만 예전 계획은 지우지 못했어요: ' + del.error.message);
       moved++;
     }
-    return moved;
+    const tidied = await tidyAll(sb, uid);
+    return moved + tidied;
   }
 
   // 단어 진도(칸 수, 틀린 단어, 최고 점수)는 학습계획 계정 정보(user_metadata)의 fq_voca 자리에 둔다.
