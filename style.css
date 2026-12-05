@@ -212,3 +212,26 @@ main{max-width:880px;margin:0 auto;padding:22px 18px 90px}
 .sense.cur{background:var(--pink-wash);border-radius:8px;padding:6px 6px 8px}
 .sense.cur.hit .mean::after{content:" ✓";color:var(--ok);font-weight:800}
 .sense.cur.miss .s-head::after{content:"이번 문제"}
+
+/* ── Today Test ── */
+.panel.today{border-color:var(--pink-soft);background:linear-gradient(180deg,var(--pink-wash),#fff 70%);margin:16px 0 6px}
+.today-head{display:flex;align-items:baseline;gap:10px;margin-bottom:6px}
+.today-head h3{margin:0}
+.today-head .tt{font-family:var(--en);font-style:italic;font-weight:800;font-size:24px;color:var(--pink)}
+.today-head .tdate{font-family:var(--en);font-weight:700;color:var(--pink-deep);background:#fff;border:1.5px solid var(--pink-soft);border-radius:999px;padding:1px 10px;font-size:13px}
+.today-done{font-size:15px;color:var(--ok);margin-right:4px}
+.today-done b{font-family:var(--en)}
+
+/* ── 전체 오답 ── */
+.wrong-sum{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:-4px 0 10px}
+.wrong-sum .lab{font-weight:900;color:var(--pink-deep);font-size:18px}
+.wrong-sum .v{font-family:var(--en);font-weight:800;font-size:44px;color:var(--pink);line-height:1}
+.wrong-sum .t{font-family:var(--en);font-weight:700;font-size:22px;color:#bbb}
+.wrong-sum .note{flex-basis:100%;color:var(--sub);font-size:13.5px}
+.wn{display:flex;gap:6px;margin-top:14px}
+.wn + .entry{border-top:0;padding-top:4px}
+.wtag,.wday{font-size:12px;font-weight:700;border-radius:4px;padding:1px 7px}
+.wn.open .wtag{background:#d25a57;color:#fff}
+.wn.done .wtag{background:var(--ok);color:#fff}
+.wday{background:var(--gray-box);color:var(--sub);font-family:var(--en)}
+.wn.done + .entry{opacity:.75}

@@ -107,24 +107,32 @@
   const LINE_NEW = /^DAY(\d+) (?:test (\d+)\/(\d+)(?: \(오답 (\d+)\/(\d+)\))?|오답 test (\d+)\/(\d+))$/;
   const LINE_OLD = /^DAY(\d+)\((오답 재시험|틀린 단어|남은 단어)\) test (\d+)\/(\d+)$/;
   const NOTE = /^오답노트 test (\d+)\/(\d+)$/;
+  const WSUM = /^오답 (\d+)\/(\d+)$/;
+  const TODAY = /^Today (?:test (\d+)\/(\d+)(?: \(오답 (\d+)\/(\d+)\))?|오답 test (\d+)\/(\d+))$/;
   // 줄 하나를 {key, main:[a,b], wrong:[a,b]} 로 읽는다. 단어 시험 줄이 아니면 null.
   function parseLine(text) {
     const t = String(text).trim(); let m;
     if ((m = t.match(LINE_NEW))) return m[6] != null ? { key: 'D' + m[1], day: +m[1], wrong: [+m[6], +m[7]] }
       : { key: 'D' + m[1], day: +m[1], main: [+m[2], +m[3]], wrong: m[4] != null ? [+m[4], +m[5]] : null };
     if ((m = t.match(LINE_OLD))) return m[2] === '남은 단어' ? { key: 'D' + m[1], day: +m[1], main: [+m[3], +m[4]] } : { key: 'D' + m[1], day: +m[1], wrong: [+m[3], +m[4]] };
+    if ((m = t.match(WSUM))) return { key: 'WSUM', sum: [+m[1], +m[2]] };
     if ((m = t.match(NOTE))) return { key: 'NOTE', note: [+m[1], +m[2]] };
+    if ((m = t.match(TODAY))) return m[5] != null ? { key: 'TODAY', wrong: [+m[5], +m[6]] }
+      : { key: 'TODAY', main: [+m[1], +m[2]], wrong: m[3] != null ? [+m[3], +m[4]] : null };
     return null;
   }
   function merge(a, b) { // b가 나중 기록
+    if (a.key === 'WSUM') return b;
     // 중간에 그만둔 시험은 그날 이미 더 많이 푼 기록을 덮어쓰지 않는다
     if (b.partial && b.main && a.main && a.main[1] > b.main[1]) return a;
     return { key: a.key, day: a.day, main: b.main || a.main || null, wrong: b.wrong || (b.main ? null : a.wrong) || null, note: b.note || a.note || null };
   }
   function lineText(r) {
+    if (r.key === 'WSUM') return '오답 ' + r.sum[0] + '/' + r.sum[1];
     if (r.key === 'NOTE') return '오답노트 test ' + r.note[0] + '/' + r.note[1];
-    if (!r.main) return 'DAY' + r.day + ' 오답 test ' + r.wrong[0] + '/' + r.wrong[1];
-    return 'DAY' + r.day + ' test ' + r.main[0] + '/' + r.main[1] + (r.wrong ? ' (오답 ' + r.wrong[0] + '/' + r.wrong[1] + ')' : '');
+    const name = r.key === 'TODAY' ? 'Today' : 'DAY' + r.day;
+    if (!r.main) return name + ' 오답 test ' + r.wrong[0] + '/' + r.wrong[1];
+    return name + ' test ' + r.main[0] + '/' + r.main[1];
   }
   // 세부 항목 목록에서 같은 Day 줄을 하나로 합친다. 합친 줄은 처음 줄의 자리와 체크 상태를 그대로 쓴다.
   function tidy(items, extra) {
@@ -132,6 +140,9 @@
     items.concat(extra ? [extra] : []).forEach(it => {
       const r = parseLine(it.text);
       if (!r) { out.push(it); return; }
+      // 예전 방식의 오답 기록("오답노트 test", "DAY3 오답 test", "(오답 4/4)")은 전체 오답 줄 "오답 a/b" 하나로 대신한다
+      if (r.key === 'NOTE' || (r.key !== 'WSUM' && !r.main)) { changed = true; return; }
+      r.wrong = null;
       if (it.partial) r.partial = true;
       if (at[r.key] == null) { at[r.key] = out.length; out.push(Object.assign({}, it, { _r: r })); return; }
       const first = out[at[r.key]]; first._r = merge(first._r, r); changed = true;
@@ -194,17 +205,20 @@
     return { sb, uid: session.user.id };
   }
 
-  // 시험 결과를 오늘 [영어] 계획 아래 "DAY3 test 38/42" 한 줄로 적는다.
-  // r.day 없으면 오답 노트, r.wrongOnly면 틀린 단어만 다시 푼 시험.
+  // 오늘 [영어] 계획 아래에 r.lines를 적는다. 예: "DAY3 test 38/42", "Today test 17/20", "오답 3/12".
+  // 같은 종류 줄이 그날 이미 있으면 새 줄을 만들지 않고 그 줄을 고친다.
   async function record(r) {
     const { sb, uid } = await signedIn();
     const space = await workspace(sb, uid);
     if (!space) throw new Error('기록할 학습계획 공간이 없어요.');
-    const line = !r.day ? '오답노트 test ' + r.score + '/' + r.total
-      : r.wrongOnly ? 'DAY' + r.day + ' 오답 test ' + r.score + '/' + r.total : 'DAY' + r.day + ' test ' + r.score + '/' + r.total;
-    const res = await addLine(sb, space, uid, localDate(), line, !!r.partial);
-    return { space: space.name, line: res.text, created: res.created };
+    const out = []; let created = false;
+    for (const l of r.lines) {
+      const res = await addLine(sb, space, uid, localDate(), l.text, !!l.partial);
+      out.push(res.text); created = created || res.created;
+    }
+    return { space: space.name, lines: out, line: out.join(', '), created };
   }
+
 
   // 예전 방식("영단어 Day 2 (5/42)" 계획)으로 적힌 기록을 새 방식으로 옮긴다.
   // 같은 날짜의 [영어] 아래에 줄을 추가한 뒤, 예전 계획은 휴지통으로 보낸다(설정에서 복원 가능).

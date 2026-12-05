@@ -10,9 +10,28 @@
   const KEY = 'fq-voca-v1';
   let store;
   try { store = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { store = {}; }
-  store.box = store.box || {}; store.wrong = store.wrong || {}; store.best = store.best || {}; store.pref = store.pref || { mode: 'choice', order: 'shuffle' };
+  store.box = store.box || {}; store.wrong = store.wrong || {}; store.best = store.best || {}; store.pref = store.pref || { mode: 'choice', order: 'shuffle' }; store.tested = store.tested || {};
+  // 전체 오답: 어느 시험에서 틀렸든 단어 하나당 한 칸. {단어: {t: 마지막으로 틀린 때, ok: 그 뒤에 맞혔는지, d: Day, m: 마지막 수정}}
+  store.wrongs = store.wrongs || {};
+  const wordKey = w => w.w.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (store.wrong && Object.keys(store.wrong).length) {
+    Object.keys(store.wrong).forEach(k => { const i = k.indexOf('|'); const d = +k.slice(0, i), w = k.slice(i + 1).toLowerCase(); if (!store.wrongs[w]) store.wrongs[w] = { t: store.wrong[k], ok: 0, d, m: store.wrong[k] }; });
+  }
+  delete store.wrong;
   const save = (quiet) => { if (!quiet) store.u = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} if (!quiet) pushLater(); };
   const wkey = (d, w) => d + '|' + w.w;
+
+  function markWrong(d, w) { const now = Date.now(); store.wrongs[wordKey(w)] = { t: now, ok: 0, d, m: now }; }
+  function markRight(w) { const x = store.wrongs[wordKey(w)]; if (x && !x.ok) { x.ok = 1; x.m = Date.now(); } }
+  const isOpenWrong = w => { const x = store.wrongs[wordKey(w)]; return !!(x && !x.ok); };
+  function wrongStats() { const ks = Object.keys(store.wrongs); return { total: ks.length, ok: ks.filter(k => store.wrongs[k].ok).length }; }
+  // 오답 단어를 책 속 단어로 (같은 단어가 여러 Day에 있으면 마지막으로 틀린 Day의 것)
+  function wrongItems(onlyOpen) {
+    const byKey = {}; DAYS.forEach(d => d.words.forEach(w => { const k = wordKey(w); (byKey[k] = byKey[k] || []).push({ d: d.day, w }); }));
+    return Object.keys(store.wrongs).filter(k => byKey[k] && (!onlyOpen || !store.wrongs[k].ok))
+      .sort((a, b) => (store.wrongs[a].ok - store.wrongs[b].ok) || (store.wrongs[b].t - store.wrongs[a].t))
+      .map(k => { const c = byKey[k]; const x = store.wrongs[k]; return c.find(y => y.d === x.d) || c[0]; });
+  }
 
   // ── 다른 기기와 진도 맞추기 (학습계획 계정에 저장) ──
   // 계정에 저장하는 모양: Day마다 "단어별 칸 수(0~5).틀린 단어 표시(0/1)", 최고 점수, 설정, 마지막 수정 시각
@@ -20,10 +39,11 @@
     const days = {};
     DAYS.forEach(d => {
       let b = '', w = '';
-      d.words.forEach(x => { const k = wkey(d.day, x); b += Math.min(5, store.box[k] || 0); w += store.wrong[k] ? '1' : '0'; });
-      if (/[1-5]/.test(b) || w.indexOf('1') >= 0) days[d.day] = b + '.' + w;
+      d.words.forEach(x => { const k = wkey(d.day, x); b += Math.min(5, store.box[k] || 0); });
+      if (/[1-5]/.test(b)) days[d.day] = b;
     });
-    return { v: 1, u: store.u || 0, days, best: store.best, pref: store.pref };
+    const wrongs = {}; Object.keys(store.wrongs).forEach(k => { const x = store.wrongs[k]; wrongs[k] = [x.t, x.ok ? 1 : 0, x.d, x.m]; });
+    return { v: 1, u: store.u || 0, days, wrongs, best: store.best, pref: store.pref, tested: store.tested, today: store.today || null };
   }
   function mergeProgress(r) {
     if (!r || r.v !== 1 || !r.days) return false;
@@ -33,14 +53,17 @@
       d.words.forEach((x, i) => {
         const k = wkey(d.day, x); const rb = +b[i] || 0;
         if (rb > (store.box[k] || 0)) { store.box[k] = rb; changed = true; }
-        if (newer) {
-          const rw = w[i] === '1';
-          if (rw && !store.wrong[k]) { store.wrong[k] = r.u; changed = true; }
-          if (!rw && store.wrong[k]) { delete store.wrong[k]; changed = true; }
-        }
+        // 예전 형식(Day별 틀린 단어 표시)으로 저장된 기록
+        if (!r.wrongs && w[i] === '1') { const wk = wordKey(x); if (!store.wrongs[wk]) { store.wrongs[wk] = { t: r.u, ok: 0, d: d.day, m: r.u }; changed = true; } }
       });
     });
+    Object.keys(r.wrongs || {}).forEach(k => {
+      const a = r.wrongs[k]; const mine = store.wrongs[k];
+      if (!mine || (a[3] || 0) > (mine.m || 0)) { store.wrongs[k] = { t: a[0], ok: a[1], d: a[2], m: a[3] }; changed = true; }
+    });
     Object.keys(r.best || {}).forEach(d => { if ((r.best[d] || 0) > (store.best[d] || 0)) { store.best[d] = r.best[d]; changed = true; } });
+    Object.keys(r.tested || {}).forEach(d => { if (!store.tested[d]) { store.tested[d] = 1; changed = true; } });
+    if (r.today && (!store.today || r.today.date > store.today.date || (r.today.date === store.today.date && newer))) { if (JSON.stringify(r.today) !== JSON.stringify(store.today)) { store.today = r.today; changed = true; } }
     if (newer) { if (r.pref) Object.assign(store.pref, r.pref); store.u = r.u; }
     return changed;
   }
@@ -141,12 +164,13 @@
   function home() {
     state = null;
     const total = DAYS.reduce((a, d) => a + d.words.length, 0);
-    const wrongN = Object.keys(store.wrong).length;
+    const ws = wrongStats(); const wrongN = ws.total;
     let h = '<div class="sec-title"><h1>VOCA TEST<span class="dot"></span></h1></div>';
     h += '<p class="lead">Day를 골라 <b>단어의 모든 뜻</b>을 맞혀 보세요. 답을 내면 책처럼 모든 뜻과 기출 예문, 파생어가 펼쳐지고, 맞힐 때마다 단어 옆 <b>□□□□□</b> 다섯 칸이 하나씩 채워집니다. 총 ' + DAYS.length + ' Days, ' + total + '단어</p>';
     const P = window.PlannerSync;
-    h += '<div class="home-tools"><button class="btn ghost sm" data-act="wrongnote"' + (wrongN ? '' : ' disabled') + '>오답 노트 ' + wrongN + '</button>' +
+    h += '<div class="home-tools"><button class="btn ghost sm" data-act="wrongnote"' + (wrongN ? '' : ' disabled') + '>오답 노트 ' + ws.ok + '/' + ws.total + '</button>' +
       (P ? '<span class="sync-pill ' + (P.loggedIn() ? 'on' : '') + '">' + (P.loggedIn() ? '학습계획 연동 중' + (P.email() ? ' (' + esc(P.email()) + ')' : '') : '<a href="' + P.plannerUrl + '" target="_blank" rel="noopener">학습계획에 로그인하면 결과가 자동 기록돼요</a>') + '</span>' : '') + '</div>';
+    h += todayPanel();
     let lastCh = 0;
     DAYS.forEach(d => {
       const ch = d.chapter || 1;
@@ -162,10 +186,40 @@
     window.scrollTo(0, 0);
   }
 
+  // ── Today Test: 지금까지 시험 본 Day에서 날마다 무작위 20단어 ──
+  const TODAY_N = 20;
+  const localDate = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  function studiedDays() {
+    return DAYS.filter(d => store.tested[d.day] || store.best[d.day] != null || d.words.some(w => store.box[wkey(d.day, w)] || (store.wrongs[wordKey(w)] && store.wrongs[wordKey(w)].d === d.day))).map(d => d.day);
+  }
+  function seeded(str) { let h = 1779033703 ^ str.length; for (let i = 0; i < str.length; i++) { h = Math.imul(h ^ str.charCodeAt(i), 3432918353); h = h << 13 | h >>> 19; } return () => { h = Math.imul(h ^ h >>> 16, 2246822507); h = Math.imul(h ^ h >>> 13, 3266489909); h ^= h >>> 16; return (h >>> 0) / 4294967296; }; }
+  // 같은 날에는 어느 기기에서 열어도 같은 20단어가 나온다 (날짜와 시험 범위로 정해짐)
+  function todayList() {
+    const days = studiedDays(); const date = localDate();
+    const rnd = seeded(date + '|' + days.join(','));
+    const pool = []; days.forEach(n => dayOf(n).words.forEach(w => pool.push({ d: n, w })));
+    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    return pool.slice(0, TODAY_N).map(x => ({ d: x.d, w: x.w, si: Math.floor(rnd() * x.w.s.length) }));
+  }
+  function dayRange(days) {
+    const r = []; days.forEach(n => { const last = r[r.length - 1]; if (last && last[1] === n - 1) last[1] = n; else r.push([n, n]); });
+    return r.map(x => x[0] === x[1] ? 'Day ' + x[0] : 'Day ' + x[0] + '~' + x[1]).join(', ');
+  }
+  function todayPanel() {
+    const days = studiedDays(); const date = localDate(); const t = store.today && store.today.date === date ? store.today : null; const p = store.pref;
+    let h = '<div class="panel today"><div class="today-head"><h3><span class="tt">Today Test</span></h3><span class="tdate">' + date.slice(5).replace('-', '.') + '</span></div>';
+    if (!days.length) return h + '<p>Day 시험을 하나라도 보면, 그때부터 날마다 지금까지 본 Day에서 무작위로 ' + TODAY_N + '단어를 골라 점검해요.</p></div>';
+    const n = Math.min(TODAY_N, days.reduce((a, d) => a + dayOf(d).words.length, 0));
+    h += '<p>' + esc(dayRange(days)) + '에서 무작위 ' + n + '단어. 매일 새로 뽑혀요.' + (p.mode === 'type' ? ' 주관식은 단어마다 뜻 하나를 골라 예문 빈칸으로 물어요.' : '') + '</p>';
+    h += '<div class="seg" id="modeSeg"><button data-mode="choice" class="' + (p.mode === 'choice' ? 'on' : '') + '">객관식</button><button data-mode="type" class="' + (p.mode === 'type' ? 'on' : '') + '">주관식 (예문 빈칸)</button></div>';
+    h += '<div class="row">' + (t ? '<span class="today-done">오늘 <b>' + t.score + ' / ' + t.total + '</b> 완료</span><button class="btn ghost" data-act="today">다시 풀기</button>' : '<button class="btn" data-act="today">오늘의 ' + n + '문제 시작</button>') + '</div></div>';
+    return h;
+  }
+
   // ── Day 화면 ──
   function dayView(n) {
     const d = dayOf(n);
-    const wrongIn = d.words.filter(w => store.wrong[wkey(n, w)]).length;
+    const wrongIn = d.words.filter(w => isOpenWrong(w)).length;
     const notMast = d.words.filter(w => (store.box[wkey(n, w)] || 0) < 5).length;
     const p = store.pref;
     let h = '<div class="day-hero"><span class="big">Day ' + n + '</span><span class="big-o">Day ' + n + '</span></div>';
@@ -175,7 +229,7 @@
     h += '<label class="chk"><input type="checkbox" id="optShuffle" ' + (p.order === 'shuffle' ? 'checked' : '') + '>순서 섞기</label>';
     h += '<div class="row"><button class="btn" data-act="test" data-day="' + n + '" data-set="all">전체 ' + qCount(d.words.map(w => ({ d: n, w })), p.mode) + '문제 시작</button>';
     h += '<button class="btn ghost" data-act="test" data-day="' + n + '" data-set="notmast"' + (notMast && notMast < d.words.length ? '' : ' disabled') + '>□ 다 못 채운 단어 ' + notMast + '</button>';
-    h += '<button class="btn ghost" data-act="test" data-day="' + n + '" data-set="wrong"' + (wrongIn ? '' : ' disabled') + '>틀린 단어 ' + wrongIn + '</button></div></div>';
+    h += '<button class="btn ghost" data-act="test" data-day="' + n + '" data-set="wrong"' + (wrongIn ? '' : ' disabled') + '>아직 못 맞힌 오답 ' + wrongIn + '</button></div></div>';
     $app.innerHTML = h;
     window.scrollTo(0, 0);
   }
@@ -210,7 +264,7 @@
     let q = p.mode === 'type' ? expand(list) : byWord(list);
     q = p.order === 'shuffle' ? shuffle(q) : q;
     const tally = {};
-    q.forEach(x => { const k = wkey(x.d, x.w); (tally[k] = tally[k] || { left: 0, bad: 0 }).left++; });
+    q.forEach(x => { const k = wkey(x.d, x.w); (tally[k] = tally[k] || { left: 0, bad: 0, w: x.w }).left++; });
     state = { list: q, i: 0, score: 0, wrong: [], label, mode: p.mode, answered: false, tally };
     question();
   }
@@ -322,19 +376,21 @@
   }
   function tally(item, ok) {
     const k = wkey(item.d, item.w); const t = state.tally[k];
-    t.left--; if (!ok) { t.bad++; store.wrong[k] = Date.now(); }
+    if (t.prev === undefined) t.prev = store.wrongs[wordKey(item.w)] ? Object.assign({}, store.wrongs[wordKey(item.w)]) : null;
+    t.left--; if (!ok) { t.bad++; markWrong(item.d, item.w); }
     return settle(k);
   }
   function settle(k) {
     const t = state.tally[k];
     if (t.left > 0 || t.bad > 0 || t.done) return false;
-    t.done = true; store.box[k] = Math.min(5, (store.box[k] || 0) + 1); delete store.wrong[k];
+    t.done = true; store.box[k] = Math.min(5, (store.box[k] || 0) + 1); markRight(t.w);
     return true;
   }
   function finish(ok, o) {
     const s = state; const item = s.list[s.i]; const { d, w } = item; const k = wkey(d, w);
     if (ok) s.score++; else s.wrong.push(item);
     const filled = tally(item, ok);
+    if (s.kind !== 'today') store.tested[d] = 1;
     save();
     let h = '<div class="reveal"><div class="verdict ' + (ok ? 'ok' : 'no') + '">' + (ok ? '정답!' + (filled ? ' □ 한 칸 채움' : '') : (o.giveUp ? '같이 외워 봐요' : '아쉬워요'));
     if (s.mode === 'choice') h += ok ? '' : ' <small>' + (o.missed ? '놓친 뜻 ' + o.missed + '개' : '틀린 보기를 골랐어요') + '</small>';
@@ -355,7 +411,8 @@
   function override() {
     const s = state; const item = s.list[s.i]; const k = wkey(item.d, item.w);
     s.wrong = s.wrong.filter(x => x !== item); s.score++;
-    state.tally[k].bad--; if (state.tally[k].bad <= 0) delete store.wrong[k];
+    const t = state.tally[k]; t.bad--;
+    if (t.bad <= 0) { const wk = wordKey(item.w); if (t.prev) store.wrongs[wk] = t.prev; else delete store.wrongs[wk]; }
     settle(k); save();
     toast('정답으로 바꿨어요'); next();
   }
@@ -367,12 +424,13 @@
   function result(partial) {
     const s = state; const total = partial ? s.i : s.list.length; const pct = Math.round(s.score / total * 100);
     const dayNum = s.list.every(x => x.d === s.list[0].d) ? s.list[0].d : null;
-    if (dayNum && s.full && !partial) store.best[dayNum] = Math.max(store.best[dayNum] || 0, pct);
+    if (dayNum && s.full && !partial && s.kind !== 'today') store.best[dayNum] = Math.max(store.best[dayNum] || 0, pct);
+    if (s.kind === 'today' && !partial) store.today = { date: localDate(), score: s.score, total };
     save(); pushLater(true);
     let h = headHTML().replace('width:' + (s.i / s.list.length * 100), 'width:100');
     h += '<div class="result-score"><span class="v">' + s.score + '</span><span class="t">/ ' + total + ' (' + pct + '%)</span></div>' + (partial ? '<p class="lead">중간에 그만둔 시험이라 최고 점수에는 기록되지 않아요.</p>' : '');
     h += '<p class="lead">' + (s.wrong.length ? '틀린 단어 ' + new Set(s.wrong.map(x => wkey(x.d, x.w))).size + '개(' + s.wrong.length + '문제)를 다시 보고, 한 번 더 풀어 보세요.' : '모두 맞혔어요! 다섯 칸을 다 채울 때까지 반복해 보세요.') + '</p>';
-    h += '<div class="row">' + (s.wrong.length ? '<button class="btn" data-act="retry">틀린 문제 다시 풀기</button>' : '') + (dayNum ? '<button class="btn ghost" data-act="again">처음부터 다시</button><button class="btn ghost" data-day="' + dayNum + '" data-act="day">Day ' + dayNum + '로</button>' : '') + '<button class="btn ghost" data-act="home">Day 목록</button></div>';
+    h += '<div class="row">' + (s.wrong.length ? '<button class="btn" data-act="retry">틀린 문제 다시 풀기</button>' : '') + (dayNum || s.todayRun ? '<button class="btn ghost" data-act="again">처음부터 다시</button>' : '') + (dayNum && !s.todayRun ? '<button class="btn ghost" data-day="' + dayNum + '" data-act="day">Day ' + dayNum + '로</button>' : '') + '<button class="btn ghost" data-act="home">Day 목록</button></div>';
     h += '<div class="sync" id="syncBox"></div>';
     if (s.wrong.length) {
       // 같은 단어는 한 줄로: 틀린 뜻만 모아서 보여 준다
@@ -398,18 +456,25 @@
     }
     s.synced = true;
     box.innerHTML = '<span>학습계획에 기록하는 중…</span>';
-    P.record({ day: dayNum, wrongOnly: s.kind === 'retry' || s.kind === 'wrong', score: s.score, total, pct, partial: !!partial, mode: s.mode === 'type' ? '주관식' : '객관식', wrong: s.wrong.map(x => x.w.w) })
-      .then(r => { box.className = 'sync ok'; box.innerHTML = '<span>학습계획 \'' + esc(r.space) + '\' 오늘 [영어]에 \'' + esc(r.line) + '\'' + (r.created ? ' 항목을 새로 만들어' : '') + ' 한 줄로 적었어요.</span> <a href="' + P.plannerUrl + '" target="_blank" rel="noopener">보러 가기</a>'; })
+    // 시험 줄 하나 + 전체 오답 줄 하나. 오답만 다시 푼 시험은 오답 줄만 고친다.
+    const lines = [];
+    const wrongOnly = s.kind === 'retry' || s.kind === 'wrong' || s.kind === 'wrongnote';
+    if (!wrongOnly) lines.push({ text: (s.todayRun ? 'Today' : 'DAY' + dayNum) + ' test ' + s.score + '/' + total, partial: !!partial });
+    const ws = wrongStats(); if (ws.total) lines.push({ text: '오답 ' + ws.ok + '/' + ws.total });
+    if (!lines.length) { box.innerHTML = ''; return; }
+    P.record({ lines })
+      .then(r => { box.className = 'sync ok'; box.innerHTML = '<span>학습계획 \'' + esc(r.space) + '\' 오늘 [영어]에 ' + r.lines.map(x => '\'' + esc(x) + '\'').join(', ') + (r.created ? ' 항목을 새로 만들어' : '') + ' 적었어요.</span> <a href="' + P.plannerUrl + '" target="_blank" rel="noopener">보러 가기</a>'; })
       .catch(e => { s.synced = false; box.className = 'sync err'; box.innerHTML = '<span>학습계획에 기록하지 못했어요: ' + esc(e.message || e) + '</span> <button class="btn ghost sm" data-act="resync">다시 시도</button>'; s._resync = () => syncResult(s, total, pct, partial, dayNum); });
   }
 
   function wrongNote() {
-    const list = [];
-    DAYS.forEach(d => d.words.forEach(w => { if (store.wrong[wkey(d.day, w)]) list.push({ d: d.day, w }); }));
+    const st = wrongStats(); const all = wrongItems(false); const open = all.filter(x => isOpenWrong(x.w));
     let h = '<div class="sec-title"><h2>오답 <span class="kr">노트</span></h2></div>';
-    if (!list.length) { $app.innerHTML = h + '<p class="empty">틀린 단어가 없어요.</p>'; return; }
-    h += '<div class="study-tools row"><label class="chk" style="margin:0"><input type="checkbox" id="hideMeans">뜻 가리기</label><span class="spacer"></span><button class="btn sm" data-act="wrongtest">오답 ' + list.length + '개 시험</button></div>';
-    h += '<div class="study" id="studyList">' + list.map(x => entryHTML(x.d, x.w)).join('') + '</div>';
+    if (!all.length) { $app.innerHTML = h + '<p class="empty">틀린 단어가 없어요.</p>'; return; }
+    h += '<div class="wrong-sum"><span class="lab">오답</span><span class="v">' + st.ok + '</span><span class="t">/ ' + st.total + '</span><span class="note">어느 시험에서 틀렸든 단어 하나로 모아요. 틀린 뒤에 다시 맞히면 맞힌 오답이 돼요.</span></div>';
+    h += '<div class="study-tools row"><label class="chk" style="margin:0"><input type="checkbox" id="hideMeans">뜻 가리기</label><span class="spacer"></span>' +
+      '<button class="btn sm" data-act="wrongtest" data-set="open"' + (open.length ? '' : ' disabled') + '>못 맞힌 오답 ' + open.length + '개 시험</button><button class="btn ghost sm" data-act="wrongtest" data-set="all">전체 오답 ' + all.length + '개 시험</button></div>';
+    h += '<div class="study" id="studyList">' + all.map(x => '<div class="wn ' + (isOpenWrong(x.w) ? 'open' : 'done') + '"><span class="wtag">' + (isOpenWrong(x.w) ? '못 맞힘' : '맞힘') + '</span><span class="wday">Day ' + x.d + '</span></div>' + entryHTML(x.d, x.w)).join('') + '</div>';
     $app.innerHTML = h; window.scrollTo(0, 0);
   }
 
@@ -436,22 +501,26 @@
       case 'test': {
         const d = dayOf(n); const set = b.dataset.set;
         let list = d.words.map(w => ({ d: n, w }));
-        if (set === 'wrong') list = list.filter(x => store.wrong[wkey(n, x.w)]);
+        if (set === 'wrong') list = list.filter(x => isOpenWrong(x.w));
         if (set === 'notmast') list = list.filter(x => (store.box[wkey(n, x.w)] || 0) < 5);
         location.hash = '#test/' + n; startTest(list, 'DAY ' + n); state.full = set === 'all'; state.src = list; state.kind = set; return;
       }
       case 'wrongtest': {
-        const list = []; DAYS.forEach(d => d.words.forEach(w => { if (store.wrong[wkey(d.day, w)]) list.push({ d: d.day, w }); }));
-        location.hash = '#test/wrong'; startTest(list, '오답'); return;
+        const list = wrongItems(b.dataset.set !== 'all');
+        location.hash = '#test/wrong'; startTest(list, '오답'); state.kind = 'wrongnote'; state.src = list; return;
       }
       case 'resync': return state && state._resync && state._resync();
       case 'check': return check(false);
       case 'dunno': return check(true);
       case 'next': return next();
       case 'override': return override();
-      case 'quit': if (state && state.answered) state.i++; return state && state.i > 0 ? result(true) : go('#day/' + state.list[0].d);
-      case 'retry': { const l = state.wrong.slice(), lab = state.label; startTest(l, lab); state.kind = 'retry'; return; }
-      case 'again': { const l = state.src || state.list, lab = state.label, full = state.full, kind = state.kind; startTest(l, lab); state.full = full; state.src = l; state.kind = kind; return; }
+      case 'quit': if (state && state.answered) state.i++; return state && state.i > 0 ? result(true) : go(state.todayRun ? '#' : '#day/' + state.list[0].d);
+      case 'retry': { const l = state.wrong.slice(), lab = state.label, td = state.todayRun; startTest(l, lab); state.kind = 'retry'; state.todayRun = td; return; }
+      case 'again': { const l = state.src || state.list, lab = state.label, full = state.full, kind = state.kind, td = state.todayRun; startTest(l, lab); state.full = full; state.src = l; state.kind = kind; state.todayRun = td; return; }
+      case 'today': {
+        const l = todayList(); if (!l.length) return;
+        location.hash = '#test/today'; startTest(l, 'TODAY'); state.kind = 'today'; state.todayRun = true; state.src = l; return;
+      }
     }
   });
   $app.addEventListener('change', e => {
