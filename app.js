@@ -62,7 +62,7 @@
       if (!mine || (a[3] || 0) > (mine.m || 0)) { store.wrongs[k] = { t: a[0], ok: a[1], d: a[2], m: a[3] }; changed = true; }
     });
     Object.keys(r.best || {}).forEach(d => { if ((r.best[d] || 0) > (store.best[d] || 0)) { store.best[d] = r.best[d]; changed = true; } });
-    Object.keys(r.tested || {}).forEach(d => { if (!store.tested[d]) { store.tested[d] = 1; changed = true; } });
+    Object.keys(r.tested || {}).forEach(d => { const v = firstTested(store.tested[d], r.tested[d]); if (v !== store.tested[d]) { store.tested[d] = v; changed = true; } });
     if (r.today && (!store.today || r.today.date > store.today.date || (r.today.date === store.today.date && newer))) { if (JSON.stringify(r.today) !== JSON.stringify(store.today)) { store.today = r.today; changed = true; } }
     if (newer) { if (r.pref) Object.assign(store.pref, r.pref); store.u = r.u; }
     return changed;
@@ -189,6 +189,15 @@
   // ── Today Test: 지금까지 시험 본 Day에서 날마다 무작위 20단어 ──
   const TODAY_N = 20;
   const localDate = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  // 처음 푼 날짜를 남긴다. 1은 날짜를 모르는 예전 기록. 날짜를 아는 쪽, 그중 이른 날짜를 고른다.
+  function firstTested(a, b) {
+    if (!a) return b || a; if (!b) return a;
+    if (typeof a !== 'string') return typeof b === 'string' ? b : a;
+    if (typeof b !== 'string') return a;
+    return b < a ? b : a;
+  }
+  // 이전 날짜에 푼 기록이 있으면 이번 시험은 복습
+  const isReview = d => { const t = store.tested[d]; return !!t && (typeof t !== 'string' || t < localDate()); };
   function studiedDays() {
     return DAYS.filter(d => store.tested[d.day] || store.best[d.day] != null || d.words.some(w => store.box[wkey(d.day, w)] || (store.wrongs[wordKey(w)] && store.wrongs[wordKey(w)].d === d.day))).map(d => d.day);
   }
@@ -390,7 +399,7 @@
     const s = state; const item = s.list[s.i]; const { d, w } = item; const k = wkey(d, w);
     if (ok) s.score++; else s.wrong.push(item);
     const filled = tally(item, ok);
-    if (s.kind !== 'today') store.tested[d] = 1;
+    if (s.kind !== 'today' && !store.tested[d]) store.tested[d] = localDate();
     save();
     let h = '<div class="reveal"><div class="verdict ' + (ok ? 'ok' : 'no') + '">' + (ok ? '정답!' + (filled ? ' □ 한 칸 채움' : '') : (o.giveUp ? '같이 외워 봐요' : '아쉬워요'));
     if (s.mode === 'choice') h += ok ? '' : ' <small>' + (o.missed ? '놓친 뜻 ' + o.missed + '개' : '틀린 보기를 골랐어요') + '</small>';
@@ -459,7 +468,7 @@
     // 시험 줄 하나 + 전체 오답 줄 하나. 오답만 다시 푼 시험은 오답 줄만 고친다.
     const lines = [];
     const wrongOnly = s.kind === 'retry' || s.kind === 'wrong' || s.kind === 'wrongnote';
-    if (!wrongOnly) lines.push({ text: (s.todayRun ? 'Today' : 'DAY' + dayNum) + ' test ' + s.score + '/' + total, partial: !!partial });
+    if (!wrongOnly) lines.push({ text: (s.todayRun ? 'Today' : 'DAY' + dayNum + (s.review ? ' 복습' : '')) + ' test ' + s.score + '/' + total, partial: !!partial });
     const ws = wrongStats(); if (ws.total) lines.push({ text: '오답 ' + ws.ok + '/' + ws.total });
     if (!lines.length) { box.innerHTML = ''; return; }
     P.record({ lines })
@@ -503,7 +512,7 @@
         let list = d.words.map(w => ({ d: n, w }));
         if (set === 'wrong') list = list.filter(x => isOpenWrong(x.w));
         if (set === 'notmast') list = list.filter(x => (store.box[wkey(n, x.w)] || 0) < 5);
-        location.hash = '#test/' + n; startTest(list, 'DAY ' + n); state.full = set === 'all'; state.src = list; state.kind = set; return;
+        const review = isReview(n); location.hash = '#test/' + n; startTest(list, 'DAY ' + n + (review ? ' 복습' : '')); if (!state) return; state.full = set === 'all'; state.src = list; state.kind = set; state.review = review; return;
       }
       case 'wrongtest': {
         const list = wrongItems(b.dataset.set !== 'all');
@@ -515,8 +524,8 @@
       case 'next': return next();
       case 'override': return override();
       case 'quit': if (state && state.answered) state.i++; return state && state.i > 0 ? result(true) : go(state.todayRun ? '#' : '#day/' + state.list[0].d);
-      case 'retry': { const l = state.wrong.slice(), lab = state.label, td = state.todayRun; startTest(l, lab); state.kind = 'retry'; state.todayRun = td; return; }
-      case 'again': { const l = state.src || state.list, lab = state.label, full = state.full, kind = state.kind, td = state.todayRun; startTest(l, lab); state.full = full; state.src = l; state.kind = kind; state.todayRun = td; return; }
+      case 'retry': { const l = state.wrong.slice(), lab = state.label, td = state.todayRun, rv = state.review; startTest(l, lab); state.kind = 'retry'; state.todayRun = td; state.review = rv; return; }
+      case 'again': { const l = state.src || state.list, lab = state.label, full = state.full, kind = state.kind, td = state.todayRun, rv = state.review; startTest(l, lab); state.full = full; state.src = l; state.kind = kind; state.todayRun = td; state.review = rv; return; }
       case 'today': {
         const l = todayList(); if (!l.length) return;
         location.hash = '#test/today'; startTest(l, 'TODAY'); state.kind = 'today'; state.todayRun = true; state.src = l; return;
@@ -550,6 +559,11 @@
   pullProgress();
   // 예전 방식으로 학습계획에 적힌 기록이 있으면 한 번 새 방식으로 옮긴다.
   if (window.PlannerSync && window.PlannerSync.loggedIn()) {
-    window.PlannerSync.migrateOld().then(n => { if (n) toast('학습계획의 단어 시험 기록 ' + n + '곳을 한 줄로 정리했어요'); }).catch(e => console.warn('planner migrate', e));
+    window.PlannerSync.migrateOld().then(r => {
+      const n = typeof r === 'number' ? r : r.n; const first = (r && r.first) || {}; let ch = false;
+      Object.keys(first).forEach(d => { const v = firstTested(store.tested[d], first[d]); if (v !== store.tested[d]) { store.tested[d] = v; ch = true; } });
+      if (ch) save();
+      if (n) toast('학습계획의 단어 시험 기록 ' + n + '곳을 한 줄로 정리했어요');
+    }).catch(e => console.warn('planner migrate', e));
   }
 })();
