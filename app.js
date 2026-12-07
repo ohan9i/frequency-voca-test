@@ -219,8 +219,8 @@
     let h = '<div class="panel today"><div class="today-head"><h3><span class="tt">Today Test</span></h3><span class="tdate">' + date.slice(5).replace('-', '.') + '</span></div>';
     if (!days.length) return h + '<p>Day 시험을 하나라도 보면, 그때부터 날마다 지금까지 본 Day에서 무작위로 ' + TODAY_N + '단어를 골라 점검해요.</p></div>';
     const n = Math.min(TODAY_N, days.reduce((a, d) => a + dayOf(d).words.length, 0));
-    h += '<p>' + esc(dayRange(days)) + '에서 무작위 ' + n + '단어. 매일 새로 뽑혀요.' + (p.mode === 'type' ? ' 주관식은 단어마다 뜻 하나를 골라 예문 빈칸으로 물어요.' : '') + '</p>';
-    h += '<div class="seg" id="modeSeg"><button data-mode="choice" class="' + (p.mode === 'choice' ? 'on' : '') + '">객관식</button><button data-mode="type" class="' + (p.mode === 'type' ? 'on' : '') + '">주관식 (예문 빈칸)</button></div>';
+    h += '<p>' + esc(dayRange(days)) + '에서 무작위 ' + n + '단어. 매일 새로 뽑혀요.' + (p.mode === 'type' ? ' 주관식은 단어마다 뜻 하나를 골라 예문 빈칸으로 물어요.' : p.mode === 'mean' ? ' 뜻 쓰기는 단어마다 뜻 하나를 골라 한글 뜻을 직접 써요.' : '') + '</p>';
+    h += '<div class="seg" id="modeSeg"><button data-mode="choice" class="' + (p.mode === 'choice' ? 'on' : '') + '">객관식</button><button data-mode="type" class="' + (p.mode === 'type' ? 'on' : '') + '">예문 빈칸</button><button data-mode="mean" class="' + (p.mode === 'mean' ? 'on' : '') + '">뜻 쓰기</button></div>';
     h += '<div class="row">' + (t ? '<span class="today-done">오늘 <b>' + t.score + ' / ' + t.total + '</b> 완료</span><button class="btn ghost" data-act="today">다시 풀기</button>' : '<button class="btn" data-act="today">오늘의 ' + n + '문제 시작</button>') + '</div></div>';
     return h;
   }
@@ -229,16 +229,14 @@
   function dayView(n) {
     const d = dayOf(n);
     const wrongIn = d.words.filter(w => isOpenWrong(w)).length;
-    const notMast = d.words.filter(w => (store.box[wkey(n, w)] || 0) < 5).length;
     const p = store.pref;
     let h = '<div class="day-hero"><span class="big">Day ' + n + '</span><span class="big-o">Day ' + n + '</span></div>';
     h += '<div class="panel"><h3>단어 공부</h3><p>책 순서대로 단어를 훑어봅니다. 뜻 가리기를 켜면 분홍색 뜻이 가려지고, 누르면 하나씩 보입니다.</p><button class="btn ghost" data-act="study" data-day="' + n + '">Day ' + n + ' 단어장 보기</button></div>';
-    h += '<div class="panel"><h3>VOCA TEST</h3><p>객관식은 보기 중 <b>맞는 뜻을 모두</b> 고릅니다. 주관식은 <b>뜻마다 한 문제</b>씩, 그 뜻의 기출 예문 빈칸에 들어갈 단어를 씁니다. 한 단어의 뜻을 모두 맞혀야 □ 한 칸이 채워져요.</p>';
-    h += '<div class="seg" id="modeSeg"><button data-mode="choice" class="' + (p.mode === 'choice' ? 'on' : '') + '">객관식 (모든 뜻 고르기)</button><button data-mode="type" class="' + (p.mode === 'type' ? 'on' : '') + '">주관식 (예문 빈칸 쓰기)</button></div>';
+    h += '<div class="panel"><h3>VOCA TEST</h3><p>객관식은 보기 중 <b>맞는 뜻을 모두</b> 고릅니다. 주관식은 <b>뜻마다 한 문제</b>씩, 예문 빈칸에 들어갈 단어를 쓰거나(예문 빈칸) 단어를 보고 그 뜻을 한글로 씁니다(뜻 쓰기). 한 단어의 뜻을 모두 맞혀야 □ 한 칸이 채워져요.</p>';
+    h += '<div class="seg" id="modeSeg"><button data-mode="choice" class="' + (p.mode === 'choice' ? 'on' : '') + '">객관식 (모든 뜻 고르기)</button><button data-mode="type" class="' + (p.mode === 'type' ? 'on' : '') + '">주관식 (예문 빈칸)</button><button data-mode="mean" class="' + (p.mode === 'mean' ? 'on' : '') + '">주관식 (뜻 쓰기)</button></div>';
     h += '<label class="chk"><input type="checkbox" id="optShuffle" ' + (p.order === 'shuffle' ? 'checked' : '') + '>순서 섞기</label>';
     h += '<div class="row"><button class="btn" data-act="test" data-day="' + n + '" data-set="all">전체 ' + qCount(d.words.map(w => ({ d: n, w })), p.mode) + '문제 시작</button>';
-    h += '<button class="btn ghost" data-act="test" data-day="' + n + '" data-set="notmast"' + (notMast && notMast < d.words.length ? '' : ' disabled') + '>□ 다 못 채운 단어 ' + notMast + '</button>';
-    h += '<button class="btn ghost" data-act="test" data-day="' + n + '" data-set="wrong"' + (wrongIn ? '' : ' disabled') + '>아직 못 맞힌 오답 ' + wrongIn + '</button></div></div>';
+    h += '<button class="btn ghost" data-act="test" data-day="' + n + '" data-set="wrong"' + (wrongIn ? '' : ' disabled') + '>오답 단어 ' + wrongIn + '</button></div></div>';
     $app.innerHTML = h;
     window.scrollTo(0, 0);
   }
@@ -247,10 +245,52 @@
   function study(n) {
     const d = dayOf(n);
     let h = '<div class="sec-title"><h2>Day ' + n + ' <span class="kr">단어장</span></h2></div>';
-    h += '<div class="study-tools row"><label class="chk" style="margin:0"><input type="checkbox" id="hideMeans">뜻 가리기</label><span class="spacer"></span><button class="btn sm" data-act="test" data-day="' + n + '" data-set="all">이 Day 시험 보기</button></div>';
-    h += '<div class="study" id="studyList">' + d.words.map(w => entryHTML(n, w)).join('') + '</div>';
+    h += '<div class="study-tools row"><label class="chk" style="margin:0"><input type="checkbox" id="hideMeans">뜻 가리기</label><label class="chk" style="margin:0"><input type="checkbox" id="writeMeans">뜻 직접 쓰기</label><span class="spacer"></span><button class="btn sm" data-act="test" data-day="' + n + '" data-set="all">이 Day 시험 보기</button></div>';
+    h += '<div class="write-bar" id="writeBar" hidden><span>뜻 자리에 한글 뜻을 직접 쓰고 Enter를 누르면 바로 채점돼요. 핵심 뜻 하나만 맞으면 정답이에요.</span><span class="ws" id="writeScore"></span><button class="btn sm" data-act="writecheck">모두 채점</button><button class="btn ghost sm" data-act="writereset">다시 쓰기</button></div>';
+    h += '<div class="study" id="studyList" data-day="' + n + '">' + d.words.map(w => entryHTML(n, w)).join('') + '</div>';
     $app.innerHTML = h;
     window.scrollTo(0, 0);
+  }
+
+  // 단어장 뜻 직접 쓰기: 뜻 자리를 빈칸으로 바꾸고 그 자리에서 한글 뜻을 쓴다
+  function setWriteMode(on) {
+    const list = document.getElementById('studyList'); if (!list) return;
+    const n = +list.dataset.day; const d = dayOf(n);
+    document.getElementById('writeBar').hidden = !on;
+    if (on) { const hm = document.getElementById('hideMeans'); if (hm.checked) { hm.checked = false; list.classList.remove('hide-means'); } }
+    list.classList.toggle('write-means', on);
+    list.querySelectorAll('.entry').forEach((el, wi) => {
+      const w = d.words[wi];
+      el.querySelectorAll('.sense').forEach((se, si) => {
+        const head = se.querySelector('.s-head');
+        head.querySelectorAll('.mean').forEach((m, j) => { m.hidden = on; });
+        let box = head.querySelector('.wm');
+        if (on && !box) {
+          box = document.createElement('input'); box.className = 'wm'; box.type = 'text'; box.autocomplete = 'off'; box.spellcheck = false;
+          box.placeholder = '뜻 쓰기'; box.dataset.wi = wi; box.dataset.si = si; box.enterKeyHint = 'next';
+          const res = document.createElement('span'); res.className = 'wres';
+          head.appendChild(box); head.appendChild(res);
+        }
+        if (!on && box) { box.remove(); const r = head.querySelector('.wres'); if (r) r.remove(); se.classList.remove('w-ok', 'w-no'); }
+      });
+    });
+    updateWriteScore();
+  }
+  function gradeWrite(box) {
+    const list = document.getElementById('studyList'); const d = dayOf(+list.dataset.day);
+    const w = d.words[+box.dataset.wi]; const sn = w.s[+box.dataset.si]; const se = box.closest('.sense');
+    const v = box.value.trim(); const res = se.querySelector('.wres');
+    se.classList.remove('w-ok', 'w-no');
+    if (!v) { res.textContent = ''; return; }
+    const ok = meanOK(v, sn);
+    se.classList.add(ok ? 'w-ok' : 'w-no');
+    res.innerHTML = (ok ? '<b>정답</b> ' : '<b>다시</b> ') + esc(sn.parts.map(p => p.m).join(' / '));
+  }
+  function updateWriteScore() {
+    const el = document.getElementById('writeScore'); if (!el) return;
+    const all = document.querySelectorAll('#studyList .wm').length;
+    const ok = document.querySelectorAll('#studyList .sense.w-ok').length, done = ok + document.querySelectorAll('#studyList .sense.w-no').length;
+    el.textContent = all ? '맞힘 ' + ok + ' / ' + all + (done < all ? ' (채점 ' + done + ')' : '') : '';
   }
 
   // ── 시험 ──
@@ -266,11 +306,12 @@
     list.forEach(x => { const k = wkey(x.d, x.w); if (!seen.has(k)) { seen.add(k); out.push({ d: x.d, w: x.w }); } });
     return out;
   }
-  const qCount = (list, mode) => mode === 'type' ? expand(list).length : byWord(list).length;
+  const perSense = mode => mode === 'type' || mode === 'mean';
+  const qCount = (list, mode) => perSense(mode) ? expand(list).length : byWord(list).length;
   function startTest(list, label) {
     if (!list.length) { toast('풀 문제가 없어요'); return; }
     const p = store.pref;
-    let q = p.mode === 'type' ? expand(list) : byWord(list);
+    let q = perSense(p.mode) ? expand(list) : byWord(list);
     q = p.order === 'shuffle' ? shuffle(q) : q;
     const tally = {};
     q.forEach(x => { const k = wkey(x.d, x.w); (tally[k] = tally[k] || { left: 0, bad: 0, w: x.w }).left++; });
@@ -327,6 +368,53 @@
     return '<div class="s-head">' + s.parts.map(p => (p.p ? '<span class="pos">' + esc(p.p) + '</span>' : '') + '<span class="mean">' + esc(p.m) + '</span>').join('') + '</div>';
   }
 
+  // ── 뜻 쓰기 채점: 뜻 가운데 핵심어 하나만 맞아도 정답 (띄어쓰기, 괄호, 끝말 차이는 봐준다) ──
+  function splitTop(t) {
+    const out = []; let cur = '', dep = 0;
+    for (const ch of t) { if ('([{'.includes(ch)) dep++; if (')]}'.includes(ch)) dep = Math.max(0, dep - 1); if ((ch === ',' || ch === ';') && !dep) { out.push(cur); cur = ''; } else cur += ch; }
+    out.push(cur); return out.map(x => x.trim()).filter(Boolean);
+  }
+  function bracketVariants(p) {
+    const m = p.match(/^(.*?)([가-힣A-Za-z0-9]*)\[([^\]]*)\](.*)$/);
+    if (!m) return [p];
+    const out = [];
+    bracketVariants(m[4]).forEach(rest => {
+      out.push(m[1] + m[2] + rest);
+      m[3].split('/').forEach(a => { out.push(m[1] + a.trim() + rest); out.push(m[1] + m[2] + a.trim() + rest); });
+    });
+    return out;
+  }
+  const kn = t => String(t).replace(/~\s*(을|를|에게|에서|에|와|과|의|이|가|으로|로)?\s*/g, '').replace(/[^가-힣A-Za-z0-9]/g, '').toLowerCase();
+  const kstem = t => t.replace(/(시키다|하다|되다|해지다|지다|이다|하는|되는|한|된|적인|적으로|적|스러운|스럽다|하게|히|의|함|됨|기|음|에|다)$/, '');
+  function meanKeys(s) {
+    const keys = new Set();
+    s.parts.forEach(pp => splitTop(pp.m).forEach(piece => {
+      const noAnti = piece.replace(/\(↔[^)]*\)/g, '').replace(/\([A-Za-z .\/]+\)/g, '');
+      [noAnti.replace(/\([^)]*\)/g, ''), noAnti.replace(/[()]/g, '')].forEach(v => bracketVariants(v).forEach(x => {
+        const k = kn(x); if (k) keys.add(k);
+        // '으로부터 발생하다'처럼 앞말이 붙은 뜻은 뒷부분('발생하다')만 써도 된다
+        const ws = x.trim().split(/\s+/);
+        for (let i = 1; i < ws.length; i++) { const t = kn(ws.slice(i).join(' ')); if (t.length >= 3 && kstem(t).length >= 2) keys.add(t); }
+      }));
+    }));
+    return [...keys];
+  }
+  function meanOK(input, s) {
+    const keys = meanKeys(s);
+    const chunks = [input].concat(input.split(/[,\/;·]+|\s+또는\s+/)).map(kn).filter(c => c.length >= 1);
+    return chunks.some(c => keys.some(k => {
+      if (c === k) return true;
+      const cs = kstem(c), ks = kstem(k);
+      if (!cs) return false; // '하다'처럼 끝말만 쓴 답은 안 된다
+      if (cs && cs === ks) return true;
+      if (c.length >= 2 && k.includes(c) && c.length >= k.length * 0.5) return true;
+      if (k.length >= 2 && c.includes(k) && k.length >= c.length * 0.4) return true;
+      if (cs.length >= 2 && ks.length >= 2 && (ks === cs || (ks.includes(cs) && cs.length >= ks.length * 0.6) || (cs.includes(ks) && ks.length >= cs.length * 0.6))) return true;
+      return false;
+    }));
+  }
+  window.__meanOK = (t, m) => meanOK(t, { parts: [{ m }] });
+
   function question() {
     const s = state; s.answered = false;
     const item = s.list[s.i]; const { d, w } = item;
@@ -339,6 +427,17 @@
       h += '<div class="hint">뜻 <b>' + nU + '개</b>' + (w.s.length > 1 ? ', 품사/의미 ' + w.s.length + '갈래' : '') + '</div>';
       s.choices = buildChoices(item); s.sel = new Set();
       h += '<div class="choices">' + s.choices.map((c, i) => '<button class="choice" data-ci="' + i + '"><span class="ck"></span>' + (c.p ? '<span class="pos">' + esc(c.p) + '</span>' : '') + '<span>' + esc(c.m) + '</span></button>').join('') + '</div>';
+    } else if (s.mode === 'mean') {
+      const sn = w.s[item.si];
+      h += '<div class="q-instr"><span class="n">' + (s.i + 1) + '</span>다음 영어 단어의 뜻을 한글로 쓰시오.</div>';
+      h += '<div class="qcard"><span class="tab">Day ' + d + '</span><div class="entry-top" style="margin-right:26px">' + (w.f ? '<span class="fbadge">f: ' + esc(w.f) + '</span>' : '') + '<span class="leader"></span>' + boxesHTML(wkey(d, w)) + '</div>';
+      h += '<div class="hw"><span class="say" data-say="' + esc(w.w) + '">' + esc(w.w) + '</span>' + spk(w.w) + '</div>';
+      h += '<div class="sense cloze"><div class="s-head"><span class="num">' + (item.si + 1) + '</span>' + sn.parts.map(p => p.p ? '<span class="pos">' + esc(p.p) + '</span>' : '').join('') + '<span class="mean-q">?</span></div>';
+      if (sn.pt) h += '<div class="pattern">' + esc(sn.pt) + '</div>';
+      if (sn.e) h += '<div class="ex"><div class="e">' + markWord(sn.e, w, sn.c) + spk(sn.e, '예문 듣기') + '</div></div>';
+      h += '</div>';
+      h += '<div class="hint">' + (w.s.length > 1 ? '이 단어의 뜻 ' + w.s.length + '갈래 가운데 ' + (item.si + 1) + '번 뜻, ' : '') + '핵심 뜻 하나만 맞으면 정답</div>';
+      h += '<input class="typeline kr" id="typed" type="text" autocomplete="off" spellcheck="false" enterkeyhint="done" placeholder="한글 뜻 쓰기">';
     } else {
       const sn = w.s[item.si]; const cz = clozeOf(sn); const first = (cz ? cz.ans : baseForms(w)[0] || w.w).trim()[0] || '';
       h += '<div class="q-instr"><span class="n">' + (s.i + 1) + '</span>' + (cz ? '빈칸에 들어갈 단어를 문장에 맞는 형태로 쓰시오.' : '다음 뜻을 가진 영어 단어를 쓰시오.') + '</div>';
@@ -375,6 +474,12 @@
       });
       return finish(allRight, { marks: allRight ? null : hitSense.map(x => x ? 'hit' : 'miss'), missed: hitSense.filter(x => !x).length, giveUp });
     }
+    if (s.mode === 'mean') {
+      const inp = document.getElementById('typed'); const raw = giveUp ? '' : inp.value.trim(); inp.disabled = true;
+      const ok = !!raw && meanOK(raw, w.s[item.si]);
+      const marks = w.s.map((x, i) => i === item.si ? 'cur ' + (ok ? 'hit' : 'miss') : '');
+      return finish(ok, { marks, typed: raw, giveUp });
+    }
     const inp = document.getElementById('typed'); const typed = cleanAns(giveUp ? '' : inp.value); inp.disabled = true;
     const cz = clozeOf(w.s[item.si]); const bases = baseForms(w);
     const exact = cz ? cleanAns(cz.ans) : null;
@@ -408,7 +513,7 @@
     h += '</div>';
     if (s.mode === 'type' && o.cz) h += '<div class="ex answer"><div class="e">' + esc(o.cz.pre) + '<mark>' + esc(o.cz.ans) + '</mark>' + esc(o.cz.post) + spk(o.cz.pre + o.cz.ans + o.cz.post, '예문 듣기') + '</div></div>';
     h += entryHTML(d, w, { marks: o.marks, small: true });
-    h += '<div class="actions">' + (!ok && s.mode === 'type' && !o.giveUp && o.typed ? '<button class="btn ghost" data-act="override">제가 맞았어요</button>' : '') +
+    h += '<div class="actions">' + (!ok && s.mode !== 'choice' && !o.giveUp && o.typed ? '<button class="btn ghost" data-act="override">제가 맞았어요</button>' : '') +
       '<span class="spacer"></span><button class="btn" data-act="next" id="nextBtn">' + (s.i + 1 < s.list.length ? '다음 문제 →' : '결과 보기') + '</button></div></div>';
     const actions = $app.querySelector('.qcard > .actions'); if (actions) actions.remove();
     document.getElementById('reveal').innerHTML = h;
@@ -507,6 +612,8 @@
       case 'study': return go('#study/' + n);
       case 'home': return go('#');
       case 'wrongnote': return go('#wrong');
+      case 'writecheck': document.querySelectorAll('#studyList .wm').forEach(gradeWrite); updateWriteScore(); return;
+      case 'writereset': document.querySelectorAll('#studyList .wm').forEach(x => { x.value = ''; gradeWrite(x); }); updateWriteScore(); return;
       case 'test': {
         const d = dayOf(n); const set = b.dataset.set;
         let list = d.words.map(w => ({ d: n, w }));
@@ -533,10 +640,16 @@
     }
   });
   $app.addEventListener('change', e => {
-    if (e.target.id === 'hideMeans') document.getElementById('studyList').classList.toggle('hide-means', e.target.checked);
+    if (e.target.id === 'hideMeans') { if (e.target.checked && document.getElementById('writeMeans') && document.getElementById('writeMeans').checked) { document.getElementById('writeMeans').checked = false; setWriteMode(false); } document.getElementById('studyList').classList.toggle('hide-means', e.target.checked); }
+    if (e.target.id === 'writeMeans') setWriteMode(e.target.checked);
     if (e.target.id === 'optShuffle') { store.pref.order = e.target.checked ? 'shuffle' : 'book'; save(); }
   });
   document.addEventListener('keydown', e => {
+    if (e.target.classList && e.target.classList.contains('wm') && e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault(); gradeWrite(e.target); updateWriteScore();
+      const all = [...document.querySelectorAll('#studyList .wm')]; const nx = all[all.indexOf(e.target) + 1]; if (nx) nx.focus();
+      return;
+    }
     if (!state || !location.hash.startsWith('#test')) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       if (state.answered) { e.preventDefault(); next(); }
