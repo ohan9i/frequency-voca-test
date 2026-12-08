@@ -491,13 +491,13 @@
   function tally(item, ok) {
     const k = wkey(item.d, item.w); const t = state.tally[k];
     if (t.prev === undefined) t.prev = store.wrongs[wordKey(item.w)] ? Object.assign({}, store.wrongs[wordKey(item.w)]) : null;
-    t.left--; if (!ok) { t.bad++; markWrong(item.d, item.w); }
+    t.left--; if (!ok) { t.bad++; markWrong(item.d, item.w); state.wrongTouched = true; }
     return settle(k);
   }
   function settle(k) {
     const t = state.tally[k];
     if (t.left > 0 || t.bad > 0 || t.done) return false;
-    t.done = true; store.box[k] = Math.min(5, (store.box[k] || 0) + 1); markRight(t.w);
+    t.done = true; store.box[k] = Math.min(5, (store.box[k] || 0) + 1); if (isOpenWrong(t.w)) state.wrongTouched = true; markRight(t.w);
     return true;
   }
   function finish(ok, o) {
@@ -574,7 +574,8 @@
     const lines = [];
     const wrongOnly = s.kind === 'retry' || s.kind === 'wrong' || s.kind === 'wrongnote';
     if (!wrongOnly) lines.push({ text: (s.todayRun ? 'Today' : 'DAY' + dayNum + (s.review ? ' 복습' : '')) + ' test ' + s.score + '/' + total, partial: !!partial });
-    const ws = wrongStats(); if (ws.total) lines.push({ text: '오답 ' + ws.ok + '/' + ws.total });
+    // 오답 줄은 이번 시험에서 틀렸거나 예전 오답을 맞혔을 때만 고친다. 다 맞힌 Day 시험은 오답 줄을 건드리지 않는다.
+    const ws = wrongStats(); if (ws.total && s.wrongTouched) lines.push({ text: '오답 ' + ws.ok + '/' + ws.total });
     if (!lines.length) { box.innerHTML = ''; return; }
     P.record({ lines })
       .then(r => { box.className = 'sync ok'; box.innerHTML = '<span>학습계획 \'' + esc(r.space) + '\' 오늘 [영어]에 ' + r.lines.map(x => '\'' + esc(x) + '\'').join(', ') + (r.created ? ' 항목을 새로 만들어' : '') + ' 적었어요.</span> <a href="' + P.plannerUrl + '" target="_blank" rel="noopener">보러 가기</a>'; })
