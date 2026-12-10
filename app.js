@@ -574,8 +574,9 @@
     const lines = [];
     const wrongOnly = s.kind === 'retry' || s.kind === 'wrong' || s.kind === 'wrongnote';
     if (!wrongOnly) lines.push({ text: (s.todayRun ? 'Today' : 'DAY' + dayNum + (s.review ? ' 복습' : '')) + ' test ' + s.score + '/' + total, partial: !!partial });
-    // 오답 줄은 이번 시험에서 틀렸거나 예전 오답을 맞혔을 때만 고친다. 다 맞힌 Day 시험은 오답 줄을 건드리지 않는다.
-    const ws = wrongStats(); if (ws.total && s.wrongTouched) lines.push({ text: '오답 ' + ws.ok + '/' + ws.total });
+    // 오답 줄 "오답 맞힌/전체"는 오답 시험(오답 단어, 오답 노트, 틀린 문제 다시 풀기)을 풀었을 때만 적는다.
+    // Day 시험, Today Test는 그 시험 줄 하나만 적는다.
+    const ws = wrongStats(); if (wrongOnly && ws.total) lines.push({ text: '오답 ' + ws.ok + '/' + ws.total });
     if (!lines.length) { box.innerHTML = ''; return; }
     P.record({ lines })
       .then(r => { box.className = 'sync ok'; box.innerHTML = '<span>학습계획 \'' + esc(r.space) + '\' 오늘 [영어]에 ' + r.lines.map(x => '\'' + esc(x) + '\'').join(', ') + (r.created ? ' 항목을 새로 만들어' : '') + ' 적었어요.</span> <a href="' + P.plannerUrl + '" target="_blank" rel="noopener">보러 가기</a>'; })

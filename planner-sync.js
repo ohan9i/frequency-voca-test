@@ -109,6 +109,7 @@
   const LINE_OLD = /^DAY(\d+)\((오답 재시험|틀린 단어|남은 단어)\) test (\d+)\/(\d+)$/;
   const NOTE = /^오답노트 test (\d+)\/(\d+)$/;
   const WSUM = /^오답 (\d+)\/(\d+)$/;
+  const WSUM_CUTOFF = '2026-12-10', WSUM_FLAG = 'fq-wsum-clean-1';
   const TODAY = /^Today (?:test (\d+)\/(\d+)(?: \(오답 (\d+)\/(\d+)\))?|오답 test (\d+)\/(\d+))$/;
   // 줄 하나를 {key, main:[a,b], wrong:[a,b]} 로 읽는다. 단어 시험 줄이 아니면 null.
   function parseLine(text) {
@@ -144,6 +145,8 @@
       if (!r) { out.push(it); return; }
       // 예전 방식의 오답 기록("오답노트 test", "DAY3 오답 test", "(오답 4/4)")은 전체 오답 줄 "오답 a/b" 하나로 대신한다
       if (r.key === 'NOTE' || (r.key !== 'WSUM' && !r.main)) { changed = true; return; }
+      // 고치기 전(2026-12-10까지)에는 Day 시험만 풀어도 "오답 a/b" 줄이 저절로 적혔다. 그 줄은 한 번 지운다.
+      if (r.key === 'WSUM' && ctx && ctx.cleanWsum && ctx.date <= WSUM_CUTOFF) { changed = true; return; }
       r.wrong = null;
       if (it.partial) r.partial = true;
       if (at[r.key] == null) { at[r.key] = out.length; out.push(Object.assign({}, it, { _r: r })); return; }
@@ -208,15 +211,17 @@
   async function tidyAll(sb, uid) {
     const tasks = await englishTasks(sb);
     const first = firstOf(tasks, uid);
+    let cleanWsum = false; try { cleanWsum = !localStorage.getItem(WSUM_FLAG + ':' + uid); } catch (e) {}
     let n = 0;
     for (const t of tasks) {
-      const res = tidy(itemsOf(t), null, { date: t.date, first });
+      const res = tidy(itemsOf(t), null, { date: t.date, first, cleanWsum: cleanWsum && (!t.created_by || t.created_by === uid) });
       if (!res.changed) continue;
       const up = await sb.rpc('update_task_content', { p_task_id: t.id, p_workspace_id: t.workspace_id, p_title: t.title, p_date: t.date,
         p_items: res.items.map(i => ({ id: i.id, text: i.text })), p_request_id: null });
       if (up.error) { if (up.error.code === '42501') continue; throw new Error(up.error.message); }
       n++;
     }
+    if (cleanWsum) try { localStorage.setItem(WSUM_FLAG + ':' + uid, '1'); } catch (e) {}
     return { n, first };
   }
 
