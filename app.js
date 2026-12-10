@@ -600,9 +600,9 @@
     const lines = [];
     const wrongOnly = s.kind === 'retry' || s.kind === 'wrong' || s.kind === 'wrongnote';
     if (!wrongOnly) lines.push({ text: (s.todayRun ? 'Today' : 'DAY' + dayNum + (s.review ? ' 복습' : '')) + ' test ' + s.score + '/' + total, partial: !!partial });
-    // 오답 줄 "오답 맞힌/전체"는 오답 시험(오답 단어, 오답 노트, 틀린 문제 다시 풀기)을 풀었을 때만 적는다.
-    // Day 시험, Today Test는 그 시험 줄 하나만 적는다.
-    const ws = wrongStats(); if (wrongOnly && ws.total) lines.push({ text: '오답 ' + ws.ok + '/' + ws.total });
+    // 오답 줄은 오답 시험(오답 단어, 오답 노트, 틀린 문제 다시 풀기)을 풀었을 때만, 그 시험에서 낸 문제 수 기준으로 적는다.
+    // 예: 오답 10문제 중 7개 맞히면 "오답 test 7/10". Day 시험, Today Test는 그 시험 줄 하나만 적는다.
+    if (wrongOnly) lines.push({ text: '오답 test ' + s.score + '/' + total });
     if (!lines.length) { box.innerHTML = ''; return; }
     P.record({ lines })
       .then(r => { box.className = 'sync ok'; box.innerHTML = '<span>학습계획 \'' + esc(r.space) + '\' 오늘 [영어]에 ' + r.lines.map(x => '\'' + esc(x) + '\'').join(', ') + (r.created ? ' 항목을 새로 만들어' : '') + ' 적었어요.</span> <a href="' + P.plannerUrl + '" target="_blank" rel="noopener">보러 가기</a>'; })

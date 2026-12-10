@@ -111,7 +111,7 @@
   const LINE_NEW = /^DAY(\d+)( 복습)? (?:test (\d+)\/(\d+)(?: \(오답 (\d+)\/(\d+)\))?|오답 test (\d+)\/(\d+))$/;
   const LINE_OLD = /^DAY(\d+)\((오답 재시험|틀린 단어|남은 단어)\) test (\d+)\/(\d+)$/;
   const NOTE = /^오답노트 test (\d+)\/(\d+)$/;
-  const WSUM = /^오답 (\d+)\/(\d+)$/;
+  const WSUM = /^오답 (?:test )?(\d+)\/(\d+)$/;
   const WSUM_CUTOFF = '2026-12-10', WSUM_FLAG = 'fq-wsum-clean-1';
   const TODAY = /^Today (?:test (\d+)\/(\d+)(?: \(오답 (\d+)\/(\d+)\))?|오답 test (\d+)\/(\d+))$/;
   // 줄 하나를 {key, main:[a,b], wrong:[a,b]} 로 읽는다. 단어 시험 줄이 아니면 null.
@@ -133,7 +133,7 @@
     return { key: a.key, day: a.day, review: a.main ? a.review : b.review, main: b.main || a.main || null, wrong: b.wrong || (b.main ? null : a.wrong) || null, note: b.note || a.note || null };
   }
   function lineText(r) {
-    if (r.key === 'WSUM') return '오답 ' + r.sum[0] + '/' + r.sum[1];
+    if (r.key === 'WSUM') return '오답 test ' + r.sum[0] + '/' + r.sum[1];
     if (r.key === 'NOTE') return '오답노트 test ' + r.note[0] + '/' + r.note[1];
     const name = r.key === 'TODAY' ? 'Today' : 'DAY' + r.day + (r.review ? ' 복습' : '');
     if (!r.main) return name + ' 오답 test ' + r.wrong[0] + '/' + r.wrong[1];
