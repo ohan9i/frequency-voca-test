@@ -71,7 +71,8 @@
   function pushLater(now) {
     const P = window.PlannerSync; if (!P || !P.loggedIn() || !syncReady) return;
     clearTimeout(pushTimer);
-    pushTimer = setTimeout(() => { pushTimer = null; P.saveProgress(packProgress()).catch(e => console.warn('progress push', e)); }, now ? 0 : 2500);
+    // 올리기 전에 계정에 저장된 진도를 먼저 읽어 합친다. 다른 기기 기록을 덮어써 지우는 일이 없게.
+    pushTimer = setTimeout(() => { pushTimer = null; P.loadProgress().then(r => { if (mergeProgress(r)) save(true); return P.saveProgress(packProgress()); }).catch(e => console.warn('progress push', e)); }, now ? 0 : 2500);
   }
   function pullProgress() {
     const P = window.PlannerSync; if (!P || !P.loggedIn()) return;
@@ -81,9 +82,9 @@
       syncReady = true;
       if (changed) { save(true); if (!state) route(); toast('다른 기기에서 한 학습 기록을 불러왔어요'); }
       if (localNewer || changed) pushLater(true);
-    }).catch(e => { syncReady = true; console.warn('progress pull', e); });
+    }).catch(e => { console.warn('progress pull', e); setTimeout(pullProgress, 20000); }); // 못 읽었으면 올리지 않고 다시 읽는다
   }
-  window.addEventListener('pagehide', () => { if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; const P = window.PlannerSync; P && P.saveProgress(packProgress()).catch(() => {}); } });
+  window.addEventListener('pagehide', () => { if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; pushLater(true); } });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !state) pullProgress(); });
 
   // ── 발음 듣기 (미국 영어) ──
@@ -160,6 +161,28 @@
     return h + '</article>';
   }
 
+  // ── 로그인 ──
+  let pendingSync = null;
+  const IN_APP = /KAKAOTALK|Instagram|FBAN|FBAV|NAVER\(|Line\/|DaumApps|everytimeApp/i.test(navigator.userAgent || '');
+  function loginForm() {
+    const P = window.PlannerSync;
+    return '<form class="login-box" id="loginForm"><b>학습계획(Dayly) 계정으로 로그인</b><span class="lsub">로그인하면 시험 결과가 학습계획에 기록되고, 진도가 계정에 저장돼서 지워지지 않아요.</span>' +
+      '<input type="email" name="email" autocomplete="username" placeholder="이메일" required>' +
+      '<input type="password" name="pw" autocomplete="current-password" placeholder="비밀번호" required>' +
+      '<button class="btn sm" type="submit">로그인</button> <a href="' + P.plannerUrl + '" target="_blank" rel="noopener">계정 만들기</a><span class="lerr" id="loginErr"></span></form>';
+  }
+  document.addEventListener('submit', e => {
+    if (e.target.id !== 'loginForm') return;
+    e.preventDefault();
+    const f = e.target, P = window.PlannerSync, err = document.getElementById('loginErr');
+    const btn = f.querySelector('button'); btn.disabled = true; err.textContent = '';
+    P.signIn(f.email.value, f.pw.value).then(() => {
+      toast('로그인했어요. 기록을 불러오는 중이에요'); afterLogin();
+      if (pendingSync && document.getElementById('syncBox')) { const fn = pendingSync; pendingSync = null; fn(); } else route();
+    })
+      .catch(x => { btn.disabled = false; err.textContent = x.message || String(x); });
+  });
+
   // ── 홈 ──
   function home() {
     state = null;
@@ -169,7 +192,9 @@
     h += '<p class="lead">Day를 골라 <b>단어의 모든 뜻</b>을 맞혀 보세요. 답을 내면 책처럼 모든 뜻과 기출 예문, 파생어가 펼쳐지고, 맞힐 때마다 단어 옆 <b>□□□□□</b> 다섯 칸이 하나씩 채워집니다. 총 ' + DAYS.length + ' Days, ' + total + '단어</p>';
     const P = window.PlannerSync;
     h += '<div class="home-tools"><button class="btn ghost sm" data-act="wrongnote"' + (wrongN ? '' : ' disabled') + '>오답 노트 ' + ws.ok + '/' + ws.total + '</button>' +
-      (P ? '<span class="sync-pill ' + (P.loggedIn() ? 'on' : '') + '">' + (P.loggedIn() ? '학습계획 연동 중' + (P.email() ? ' (' + esc(P.email()) + ')' : '') : '<a href="' + P.plannerUrl + '" target="_blank" rel="noopener">학습계획에 로그인하면 결과가 자동 기록돼요</a>') + '</span>' : '') + '</div>';
+      (P ? '<span class="sync-pill ' + (P.loggedIn() ? 'on' : '') + '">' + (P.loggedIn() ? '학습계획 연동 중' + (P.email() ? ' (' + esc(P.email()) + ')' : '') : '학습계획에 로그인하면 결과가 자동 기록돼요') + '</span>' : '') + '</div>';
+    if (P && !P.loggedIn()) h += loginForm();
+    if (IN_APP) h += '<div class="sync err inapp"><span>카카오톡, 인스타그램 같은 앱 안의 브라우저에서는 학습 기록이 지워질 수 있어요. 크롬이나 사파리에서 열어 주세요.</span></div>';
     h += todayPanel();
     let lastCh = 0;
     DAYS.forEach(d => {
@@ -565,7 +590,8 @@
     const box = document.getElementById('syncBox'); const P = window.PlannerSync;
     if (!box || !P || total < 1 || s.synced) return;
     if (!P.loggedIn()) {
-      box.innerHTML = '<span>학습계획에 로그인해 두면 시험 결과가 자동으로 기록돼요.</span> <a href="' + P.plannerUrl + '" target="_blank" rel="noopener">학습계획 열기</a>';
+      box.innerHTML = loginForm();
+      pendingSync = () => syncResult(s, total, pct, partial, dayNum);
       return;
     }
     s.synced = true;
@@ -671,14 +697,18 @@
   }
   window.addEventListener('hashchange', route);
   route();
-  pullProgress();
-  // 예전 방식으로 학습계획에 적힌 기록이 있으면 한 번 새 방식으로 옮긴다.
-  if (window.PlannerSync && window.PlannerSync.loggedIn()) {
-    window.PlannerSync.migrateOld().then(r => {
+  // 로그인되어 있으면: 계정 진도 불러오기, 예전 방식 기록 옮기기, 지워진 기록 되살리기
+  function afterLogin() {
+    pullProgress();
+    const P = window.PlannerSync; if (!P || !P.loggedIn()) return;
+    P.migrateOld().then(r => {
       const n = typeof r === 'number' ? r : r.n; const first = (r && r.first) || {}; let ch = false;
       Object.keys(first).forEach(d => { const v = firstTested(store.tested[d], first[d]); if (v !== store.tested[d]) { store.tested[d] = v; ch = true; } });
       if (ch) save();
       if (n) toast('학습계획의 단어 시험 기록 ' + n + '곳을 한 줄로 정리했어요');
-    }).catch(e => console.warn('planner migrate', e));
+      return P.restore();
+    }).then(r => { if (r && r.n) toast('지워졌던 단어 시험 기록 ' + r.n + '곳을 학습계획 \'' + r.space + '\'에 되살렸어요'); })
+      .catch(e => console.warn('planner migrate', e));
   }
+  afterLogin();
 })();

@@ -57,12 +57,15 @@
     return clientPromise;
   }
 
+  // 기록은 언제나 "내가 주인인 공간"에 적는다. 학습계획에서 고른 공간이 내 공간이면 그곳, 아니면 내 개인 공간.
+  // (공유받은 남의 공간에 적으면 그 사람 기록과 섞이고 지워질 수 있었다)
   async function workspace(sb, uid) {
+    try { await sb.rpc('ensure_personal_workspace'); } catch (e) {}
     const r = await sb.from('workspaces').select('id,name,owner_id').order('created_at');
     if (r.error) throw r.error;
     const list = r.data || [];
     let remembered = ''; try { remembered = localStorage.getItem('dayly.workspace.' + uid) || ''; } catch (e) {}
-    return list.find(x => x.id === remembered) || list.find(x => x.owner_id === uid) || list[0] || null;
+    return list.find(x => x.id === remembered && x.owner_id === uid) || list.find(x => x.owner_id === uid) || null;
   }
 
   const localDate = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
@@ -165,7 +168,8 @@
     const found = await sb.from('tasks').select('id,title,date,details,detail_items,created_by,created_at')
       .eq('workspace_id', space.id).eq('date', date).is('deleted_at', null).order('created_at');
     if (found.error) throw new Error(found.error.message);
-    const english = (found.data || []).filter(t => String(t.title).trim() === ENGLISH);
+    // 내가 만든 [영어]에만 적는다. 같은 공간의 다른 사람 [영어]는 건드리지 않는다.
+    const english = (found.data || []).filter(t => String(t.title).trim() === ENGLISH && t.created_by === uid);
     const key = (parseLine(line) || {}).key;
     // 같은 Day 줄이 있는 [영어]를 먼저 고른다.
     english.sort((a, b) => (itemsOf(b).some(i => (parseLine(i.text) || {}).key === key) ? 1 : 0) - (itemsOf(a).some(i => (parseLine(i.text) || {}).key === key) ? 1 : 0));
@@ -214,7 +218,8 @@
     let cleanWsum = false; try { cleanWsum = !localStorage.getItem(WSUM_FLAG + ':' + uid); } catch (e) {}
     let n = 0;
     for (const t of tasks) {
-      const res = tidy(itemsOf(t), null, { date: t.date, first, cleanWsum: cleanWsum && (!t.created_by || t.created_by === uid) });
+      if (t.created_by !== uid) continue; // 다른 사람의 계획은 정리하지 않는다
+      const res = tidy(itemsOf(t), null, { date: t.date, first, cleanWsum });
       if (!res.changed) continue;
       const up = await sb.rpc('update_task_content', { p_task_id: t.id, p_workspace_id: t.workspace_id, p_title: t.title, p_date: t.date,
         p_items: res.items.map(i => ({ id: i.id, text: i.text })), p_request_id: null });
@@ -223,6 +228,113 @@
     }
     if (cleanWsum) try { localStorage.setItem(WSUM_FLAG + ':' + uid, '1'); } catch (e) {}
     return { n, first };
+  }
+
+  // ── 지워진 기록 되살리기 ──
+  // 예전에는 공유 공간에서 다른 사람의 [영어] 계획에도 적었기 때문에, 같은 날 같은 Day를 둘이 풀면
+  // 한 사람의 줄이 다른 사람의 줄로 덮여 지워졌다. 학습계획 서버의 변경 기록(task_change_history)에서
+  // 내가 적었던 줄을 찾아, 지금 내 공간의 내 [영어]에 없으면 다시 적는다.
+  // 그리고 다른 사람 계획에 남아 있는 내 줄(마지막으로 적은 사람이 나인 줄)은 내 공간으로 옮겨 온다.
+  const RESTORE_FLAG = 'fq-restore-2';
+  function vocabMap(items) {
+    const m = {};
+    items.forEach(i => { const r = parseLine(i.text); if (r && (r.main || r.key === 'WSUM')) m[r.key] = i.text; });
+    return m;
+  }
+  const scoreOf = t => { const r = parseLine(t); return r ? JSON.stringify(r.main || r.sum || null) : t; };
+  async function historyRows(sb, col, val) {
+    const rows = [];
+    for (let p = 0; p < 40; p++) {
+      const r = await sb.from('task_change_history').select('task_id,workspace_id,changed_by,changed_at,before_record,after_record')
+        .eq(col, val).filter('after_record->>title', 'eq', ENGLISH).order('changed_at').range(p * 300, p * 300 + 299);
+      if (r.error) throw new Error(r.error.message);
+      if (Array.isArray(r.data)) rows.push(...r.data);
+      if (!Array.isArray(r.data) || r.data.length < 300) break;
+    }
+    return rows;
+  }
+  // 과제 하나의 변경 기록에서 줄 종류(Day, Today, 오답)별로 마지막에 그 줄을 적은 사람과,
+  // 그 전에 다른 사람이 적어 두었던 줄(덮어써진 줄)
+  function lastWriters(rows) {
+    const who = {};
+    rows.forEach(h => {
+      const b = h.before_record ? vocabMap(itemsOf(h.before_record)) : {}, a = vocabMap(itemsOf(h.after_record));
+      Object.keys(a).forEach(k => {
+        if (a[k] === b[k]) return;
+        const cur = who[k];
+        if (cur && cur.by === h.changed_by) { cur.text = a[k]; return; }
+        who[k] = { by: h.changed_by, text: a[k], prev: cur ? cur.text : null };
+      });
+    });
+    return who;
+  }
+  async function restoreMine(sb, uid) {
+    const space = await workspace(sb, uid);
+    if (!space) return { n: 0 };
+    const mine = {}; // mine[date][key] = 내가 마지막으로 적은 줄
+    for (const h of await historyRows(sb, 'changed_by', uid)) {
+      const after = h.after_record, before = h.before_record;
+      const date = after.date; if (!date) continue;
+      const own = after.created_by === uid;
+      const b = before ? vocabMap(itemsOf(before)) : {}, a = vocabMap(itemsOf(after));
+      const m = mine[date] = mine[date] || {};
+      Object.keys(a).forEach(k => {
+        if (a[k] === b[k]) return;
+        if (!own && b[k] && scoreOf(a[k]) === scoreOf(b[k])) return; // 남의 줄 이름만 바꾼 정리
+        if (!own && before && itemsOf(before).filter(i => (parseLine(i.text) || {}).key === k).length > 1) return; // 남의 줄 여러 개를 합친 정리
+        m[k] = a[k];
+      });
+      Object.keys(b).forEach(k => { if (!(k in a) && m[k] === b[k]) delete m[k]; });
+    }
+    const tasks = await englishTasks(sb);
+    const first = firstOf(tasks, uid);
+    let n = 0;
+    // 1) 내 공간의 내 [영어]에 없는 줄을 다시 적는다
+    for (const date of Object.keys(mine).sort()) {
+      for (const k of Object.keys(mine[date])) {
+        const text = mine[date][k];
+        if (k === 'WSUM' && date <= WSUM_CUTOFF) continue; // 저절로 적혔던 오답 줄은 되살리지 않는다
+        const here = tasks.filter(t => t.workspace_id === space.id && t.created_by === uid && t.date === date);
+        const have = here.map(t => vocabMap(itemsOf(t))[k]).filter(Boolean);
+        if (have.some(x => scoreOf(x) === scoreOf(text))) continue;
+        await addLine(sb, space, uid, date, text, false, first);
+        n++;
+      }
+    }
+    // 2) 다른 사람 계획이나 다른 공간에 남은 내 줄은 지운다 (1에서 내 공간에 이미 적었다)
+    for (const t of tasks) {
+      if (t.workspace_id === space.id && t.created_by === uid) continue;
+      const m = mine[t.date]; if (!m) continue;
+      const items = itemsOf(t);
+      const cand = items.filter(i => { const r = parseLine(i.text); return r && m[r.key] === i.text; });
+      if (!cand.length) continue;
+      const who = lastWriters(await historyRows(sb, 'task_id', t.id));
+      let touched = false;
+      const keep = [];
+      items.forEach(i => {
+        const r = parseLine(i.text), w = r && who[r.key];
+        if (!cand.includes(i) || !w || w.by !== uid) { keep.push(i); return; }
+        touched = true;
+        // 내가 남의 줄을 덮어썼던 자리면 그 사람의 원래 줄로 되돌리고, 아니면 내 줄만 뺀다
+        if (w.prev) keep.push({ id: i.id, text: w.prev });
+      });
+      if (!touched) continue;
+      let res;
+      if (!keep.length && t.created_by === uid) res = await sb.rpc('archive_task', { p_task_id: t.id, p_workspace_id: t.workspace_id, p_request_id: null });
+      else res = await sb.rpc('update_task_content', { p_task_id: t.id, p_workspace_id: t.workspace_id, p_title: t.title, p_date: t.date,
+        p_items: keep.map(i => ({ id: i.id, text: i.text })), p_request_id: null });
+      if (res.error) { if (res.error.code === '42501') continue; throw new Error(res.error.message); }
+      n++;
+    }
+    return { n, space: space.name };
+  }
+  async function restore() {
+    const { sb, uid } = await signedIn();
+    let done = false; try { done = !!localStorage.getItem(RESTORE_FLAG + ':' + uid); } catch (e) {}
+    if (done) return { n: 0 };
+    const r = await restoreMine(sb, uid);
+    try { localStorage.setItem(RESTORE_FLAG + ':' + uid, '1'); } catch (e) {}
+    return r;
   }
 
   async function signedIn() {
@@ -258,14 +370,15 @@
     if (r.error) throw new Error(r.error.message);
     const spaces = await sb.from('workspaces').select('id,name,owner_id');
     if (spaces.error) throw new Error(spaces.error.message);
+    const mySpace = await workspace(sb, uid);
     const suffix = { ' 다시 풀기': '(오답 재시험)', ' 틀린 단어': '(틀린 단어)', ' 남은 단어': '(남은 단어)' };
     let moved = 0;
     for (const t of r.data || []) {
       const m = String(t.title).match(OLD); if (!m) continue;
-      const space = (spaces.data || []).find(x => x.id === t.workspace_id); if (!space) continue;
+      const space = (spaces.data || []).find(x => x.id === t.workspace_id); if (!space || !mySpace) continue;
       const label = m[3] ? '오답노트' : 'DAY' + m[1] + (suffix[m[2]] || '');
       // 위 label은 예전 형식이고, addLine이 한 줄로 합쳐 새 형식으로 고친다.
-      await addLine(sb, space, uid, t.date, label + ' test ' + m[4] + '/' + m[5]);
+      await addLine(sb, mySpace, uid, t.date, label + ' test ' + m[4] + '/' + m[5]);
       const del = await sb.rpc('archive_task', { p_task_id: t.id, p_workspace_id: t.workspace_id, p_request_id: null });
       if (del.error) throw new Error('새 방식으로 옮겼지만 예전 계획은 지우지 못했어요: ' + del.error.message);
       moved++;
@@ -291,12 +404,22 @@
     return true;
   }
 
+  // 이 페이지에서 바로 학습계획 계정으로 로그인한다. 같은 주소라서 학습계획 사이트도 함께 로그인된다.
+  async function signIn(email, password) {
+    const sb = await client();
+    const r = await sb.auth.signInWithPassword({ email: String(email).trim(), password });
+    if (r.error) throw new Error(/invalid/i.test(r.error.message) ? '이메일 또는 비밀번호가 맞지 않아요.' : r.error.message);
+    return true;
+  }
+
   window.PlannerSync = {
     loggedIn: () => !!sessionKey(),
     email: () => { const u = storedUser(); return u && u.email || ''; },
     plannerUrl: location.origin + PLANNER_PATH,
     record,
     migrateOld,
+    restore,
+    signIn,
     loadProgress,
     saveProgress,
   };
